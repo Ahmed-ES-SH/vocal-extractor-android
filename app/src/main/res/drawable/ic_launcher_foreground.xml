@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A microphone over a sound wave. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,30c-5.5,0 -10,4.5 -10,10v14c0,5.5 4.5,10 10,10s10,-4.5 10,-10V40c0,-5.5 -4.5,-10 -10,-10z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M38,52c0,8.8 7.2,16 16,16s16,-7.2 16,-16M54,68v8M44,78h20" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8C7CFF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M28,46v12M22,50v4M80,46v12M86,50v4" />
+</vector>

@@ -1,0 +1,19 @@
+# Gradle / Android Studio
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# The separation model is 67 MB: the app downloads it, it is never committed.
+*.onnx
+*.onnx.part
+
+# Test audio and outputs
+*.wav
+*.f32
+*.mp3
