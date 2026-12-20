@@ -13,12 +13,16 @@
     <string name="fast_mode">وضع سريع</string>
     <string name="fast_mode_desc">أسرع بحوالي الربع، مع جودة أقل قليلًا عند حدود المقاطع.</string>
 
+    <string name="quick_model">النموذج السريع</string>
+    <string name="quick_model_desc">أسرع بحوالي 3 مرات، مع جودة أقل قليلًا (قد يتسرب جزء أكبر من الموسيقى إلى الصوت). يُستخدم Kim Vocal 2 عند إيقافه.</string>
+    <string name="quick_model_download">تنزيل النموذج السريع (30 ميجابايت)</string>
+
     <string name="start">استخراج الصوت</string>
     <string name="cancel">إيقاف</string>
     <string name="dismiss">حسنًا</string>
 
     <string name="model_title">ملف نموذج الفصل</string>
-    <string name="model_missing">يحتاج التطبيق مرة واحدة إلى ملف النموذج Kim_Vocal_2.onnx (حوالي 67 ميجابايت). بعد ذلك يعمل الفصل على الهاتف بدون إنترنت.</string>
+    <string name="model_missing">يحتاج التطبيق مرة واحدة إلى ملف النموذج Kim_Vocal_2.onnx (حوالي 67 ميجابايت). بعد ذلك يعمل الفصل على الهاتف بدون إنترنت. ويقبل الاستيراد أيضًا ملف النموذج السريع UVR_MDXNET_3_9662.onnx.</string>
     <string name="model_ready">النموذج جاهز على الهاتف.</string>
     <string name="model_download">تنزيل النموذج</string>
     <string name="model_import">استيراد من ملف</string>
@@ -63,6 +67,7 @@
     <string name="speed_title">السرعة</string>
     <string name="speed_untested">يستخدم التطبيق الآن %1$s. شغّل اختبار السرعة مرة واحدة ليختار أسرع محرك على هذا الهاتف (يأخذ من 1 إلى 3 دقائق، وأبقِ التطبيق مفتوحًا).</string>
     <string name="speed_tested">المحرك: %1$s، و%2$.1f ثانية للمقطع. أغنية 5 دقائق تأخذ حوالي %3$d دقيقة (وفي الوضع السريع حوالي %4$d دقيقة).</string>
+    <string name="speed_quick_estimate">مع النموذج السريع، تأخذ أغنية 5 دقائق حوالي %1$d دقيقة (تقدير).</string>
     <string name="speed_run">تشغيل اختبار السرعة</string>
     <string name="speed_running">جارٍ اختبار %1$s…</string>
     <string name="speed_result_line">%1$s: %2$s</string>

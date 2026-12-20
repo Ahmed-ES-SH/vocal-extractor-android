@@ -62,6 +62,24 @@ class RealModelTest {
             .runFromFile(File(audioPath!!), "test", SeparationQuality.STANDARD, Cancellation.NONE) {}
         println("REAL MODEL pipeline MP3: ${result.mp3.length()} bytes, %.1f s".format(result.durationSeconds))
         assertTrue(result.mp3.length() > 10_000)
+        // The quick model, when its file is given too.
+        System.getProperty("quickModelPath")?.takeIf { it.isNotBlank() }?.let { quickPath ->
+            val quick = MdxModelSpec.UVR_MDXNET_3
+            val raw = File(outDir, "vocals_quick_standard.f32")
+            val t = System.nanoTime()
+            var runs = 0
+            OnnxSpectrumModel(File(quickPath), quick).use { model ->
+                StereoFloatReader(mix).use { reader ->
+                    StereoFloatWriter(raw).use { out ->
+                        MdxVocalSeparator(quick, model, SeparationQuality.STANDARD)
+                            .separate(reader, writer.peak, out, progress = { d, _, _ -> runs = d })
+                    }
+                }
+            }
+            val seconds = (System.nanoTime() - t) / 1e9
+            println("REAL MODEL QUICK STANDARD: $runs model runs, %.1f s total, %.2f s per run".format(seconds, seconds / runs))
+            assertEquals(writer.frames, raw.length() / 8)
+        }
         mix.delete()
 
         // Speed test as the app runs it. The desktop build has no NNAPI or XNNPACK, so those

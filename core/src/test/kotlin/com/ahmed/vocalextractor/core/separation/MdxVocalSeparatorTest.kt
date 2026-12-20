@@ -33,7 +33,7 @@ class MdxVocalSeparatorTest {
         return f to w.peak
     }
 
-    private fun runIdentity(frames: Int, quality: SeparationQuality, amplitude: Float = 0.5f) {
+    private fun runIdentity(frames: Int, quality: SeparationQuality, amplitude: Float = 0.5f, spec: MdxModelSpec = this.spec) {
         val (l, r) = TestSignals.music(frames, amplitude = amplitude)
         val (file, peak) = stage(l, r)
         val model = IdentityModel()
@@ -67,12 +67,14 @@ class MdxVocalSeparatorTest {
 
     @Test
     fun identityModelGivesBackTheSongForAnyLength() {
-        val chunk = spec.chunkSize
-        for (quality in SeparationQuality.values()) {
-            val step = ChunkPlan.create(quality, chunk, spec.trim).step
-            // shorter than a chunk, exactly a chunk, around step boundaries, several chunks
-            for (frames in intArrayOf(1, 777, 44_100, chunk - spec.trim, chunk, step, step + 1, 3 * step - spec.trim, 3 * step + 17)) {
-                runIdentity(frames, quality)
+        for (spec in MdxModelSpec.ALL) {
+            val chunk = spec.chunkSize
+            for (quality in SeparationQuality.values()) {
+                val step = ChunkPlan.create(quality, chunk, spec.trim).step
+                // shorter than a chunk, exactly a chunk, around step boundaries, several chunks
+                for (frames in intArrayOf(1, 777, 44_100, chunk - spec.trim, chunk, step, step + 1, 3 * step - spec.trim, 3 * step + 17)) {
+                    runIdentity(frames, quality, spec = spec)
+                }
             }
         }
     }

@@ -13,12 +13,16 @@
     <string name="fast_mode">Fast mode</string>
     <string name="fast_mode_desc">About a quarter faster, with slightly lower quality where chunks meet.</string>
 
+    <string name="quick_model">Quick model</string>
+    <string name="quick_model_desc">About 3x faster, with slightly lower quality (more music can leak into the vocals). Kim Vocal 2 is used when this is off.</string>
+    <string name="quick_model_download">Download quick model (30 MB)</string>
+
     <string name="start">Extract vocals</string>
     <string name="cancel">Stop</string>
     <string name="dismiss">OK</string>
 
     <string name="model_title">Separation model file</string>
-    <string name="model_missing">The app needs the model file Kim_Vocal_2.onnx (about 67 MB) once. After that, separation runs on the phone without internet.</string>
+    <string name="model_missing">The app needs the model file Kim_Vocal_2.onnx (about 67 MB) once. Import also accepts the quick model file, UVR_MDXNET_3_9662.onnx. After that, separation runs on the phone without internet.</string>
     <string name="model_ready">The model is ready on the phone.</string>
     <string name="model_download">Download model</string>
     <string name="model_import">Import from file</string>
@@ -63,6 +67,7 @@
     <string name="speed_title">Speed</string>
     <string name="speed_untested">The app uses %1$s. Run the speed test once to find the fastest engine on this phone (takes 1 to 3 minutes; keep the app open).</string>
     <string name="speed_tested">Engine: %1$s, %2$.1f s per chunk. A 5-minute song takes about %3$d min (fast mode about %4$d min).</string>
+    <string name="speed_quick_estimate">With the quick model, a 5-minute song takes about %1$d min (estimate).</string>
     <string name="speed_run">Run speed test</string>
     <string name="speed_running">Testing %1$s…</string>
     <string name="speed_result_line">%1$s: %2$s</string>

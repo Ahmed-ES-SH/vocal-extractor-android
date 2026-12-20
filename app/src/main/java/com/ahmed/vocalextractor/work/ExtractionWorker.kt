@@ -20,6 +20,7 @@ import com.ahmed.vocalextractor.core.pipeline.OperationCancelledException
 import com.ahmed.vocalextractor.core.pipeline.PipelineProgress
 import com.ahmed.vocalextractor.core.pipeline.Stage
 import com.ahmed.vocalextractor.core.pipeline.VocalExtractionPipeline
+import com.ahmed.vocalextractor.core.separation.MdxModelSpec
 import com.ahmed.vocalextractor.core.separation.OnnxSpectrumModel
 import com.ahmed.vocalextractor.core.separation.SeparationQuality
 import com.ahmed.vocalextractor.core.youtube.YoutubeAudioFetcher
@@ -49,12 +50,13 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val url = inputData.getString(KEY_URL) ?: return failure(ExtractionError.INVALID_URL, "")
         val videoId = YoutubeUrls.extractVideoId(url) ?: return failure(ExtractionError.INVALID_URL, "")
         val quality = if (inputData.getBoolean(KEY_FAST, false)) SeparationQuality.FAST else SeparationQuality.STANDARD
+        val spec = MdxModelSpec.byFileName(inputData.getString(KEY_MODEL)) ?: MdxModelSpec.KIM_VOCAL_2
         val models = ModelManager(applicationContext)
-        if (!models.isReady()) return failure(ExtractionError.MODEL_MISSING, "")
+        if (!models.isReady(spec)) return failure(ExtractionError.MODEL_MISSING, "")
         val inference = AppSettings(applicationContext).inference
 
         log.begin(runAttemptCount)
-        log.log("Video $videoId, quality $quality, engine ${inference.encode()}")
+        log.log("Video $videoId, model ${spec.key}, quality $quality, engine ${inference.encode()}")
 
         try {
             setForeground(foregroundInfo(applicationContext.getString(R.string.stage_fetching_info), 0))
@@ -92,8 +94,8 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 }
                 val pipeline = VocalExtractionPipeline(
                     decoder = decoder,
-                    spec = models.spec,
-                    modelFactory = { OnnxSpectrumModel(models.modelFile, models.spec, inference) },
+                    spec = spec,
+                    modelFactory = { OnnxSpectrumModel(models.fileFor(spec), spec, inference) },
                     jobDir = jobDir,
                     log = log,
                 )
@@ -197,6 +199,7 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
         const val UNIQUE_NAME = "vocal-extraction"
         const val KEY_URL = "url"
         const val KEY_FAST = "fast"
+        const val KEY_MODEL = "model"
         const val KEY_STAGE = "stage"
         const val KEY_PERCENT = "percent"
         const val KEY_CHUNKS_DONE = "chunksDone"
@@ -209,9 +212,9 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
         const val KEY_ERROR_DETAIL = "errorDetail"
         const val STAGE_SAVING = "SAVING"
 
-        fun start(context: Context, url: String, fast: Boolean) {
+        fun start(context: Context, url: String, fast: Boolean, model: MdxModelSpec) {
             val request = OneTimeWorkRequestBuilder<ExtractionWorker>()
-                .setInputData(workDataOf(KEY_URL to url, KEY_FAST to fast))
+                .setInputData(workDataOf(KEY_URL to url, KEY_FAST to fast, KEY_MODEL to model.fileName))
                 .build()
             // One job at a time: a second tap while one runs does nothing.
             WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE_NAME, ExistingWorkPolicy.KEEP, request)

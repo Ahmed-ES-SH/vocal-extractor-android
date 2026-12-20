@@ -73,11 +73,14 @@ class VocalExtractionPipeline(
     private val policy: DurationPolicy = DurationPolicy(),
     private val log: JobLog = JobLog.NONE,
 ) {
+    // The decoded song is shared by all models; separation files are per model, so a
+    // checkpoint of one model is never continued with another.
     private val mixFile = File(jobDir, "mix.f32")
-    private val vocalsFile = File(jobDir, "vocals.f32")
+    private fun vocalsFile(quality: SeparationQuality) = File(jobDir, "vocals-${spec.key}-$quality.f32")
     private val mp3File = File(jobDir, "vocals.mp3")
     private val metaFile = File(jobDir, "job.properties")
-    private val checkpointFile = SeparationCheckpointFile(File(jobDir, "separation.ckpt"))
+    private fun checkpointFile(quality: SeparationQuality) =
+        SeparationCheckpointFile(File(jobDir, "separation-${spec.key}-$quality.ckpt"))
 
     fun runFromYoutube(
         fetcher: YoutubeAudioFetcher,
@@ -182,18 +185,19 @@ class VocalExtractionPipeline(
         val frames = meta.getProperty(KEY_FRAMES)?.toLongOrNull() ?: throw IOException("Job data is damaged")
         val peak = meta.getProperty(KEY_PEAK)?.toFloatOrNull() ?: 0f
 
-        val separatedKey = "$KEY_SEPARATED.${quality.name}"
+        val separatedKey = "$KEY_SEPARATED.${spec.key}.${quality.name}"
+        val vocalsFile = vocalsFile(quality)
         if (meta.getProperty(separatedKey) != "true" || !vocalsFile.isFile) {
             listener(PipelineProgress(Stage.SEPARATING, P_DECODE))
             separate(frames, peak, quality, cancellation, listener)
             meta.setProperty(separatedKey, "true")
             saveMeta(meta)
-            checkpointFile.delete()
+            checkpointFile(quality).delete()
         } else {
             log.log("Resuming: separation already finished")
         }
 
-        encode(frames, cancellation, listener)
+        encode(vocalsFile, frames, cancellation, listener)
         vocalsFile.delete()
         mixFile.delete()
         return ExtractionResult(title, mp3File, frames.toDouble() / spec.sampleRate)
@@ -207,6 +211,8 @@ class VocalExtractionPipeline(
         listener: (PipelineProgress) -> Unit,
     ) {
         val t = System.nanoTime()
+        val vocalsFile = vocalsFile(quality)
+        val checkpointFile = checkpointFile(quality)
         modelFactory().use { model ->
             log.log("Model ready in ${ms(t)} ms")
             val separator = MdxVocalSeparator(spec, model, quality)
@@ -217,7 +223,7 @@ class VocalExtractionPipeline(
                 if (resume != null) {
                     log.log("Resuming separation at chunk ${resume.nextChunk + 1} of ${separator.plan.chunkCount(frames)}")
                 } else {
-                    log.log("Separating: ${separator.plan.chunkCount(frames)} chunks, quality $quality")
+                    log.log("Separating: ${separator.plan.chunkCount(frames)} chunks, model ${spec.key}, quality $quality")
                 }
                 StereoFloatWriter(vocalsFile, resumeFrames = resume?.emittedFrames ?: -1).use { out ->
                     separator.separate(
@@ -255,7 +261,7 @@ class VocalExtractionPipeline(
         log.log("Separation finished in ${ms(t) / 1000} s")
     }
 
-    private fun encode(frames: Long, cancellation: Cancellation, listener: (PipelineProgress) -> Unit) {
+    private fun encode(vocalsFile: File, frames: Long, cancellation: Cancellation, listener: (PipelineProgress) -> Unit) {
         listener(PipelineProgress(Stage.ENCODING, P_SEPARATE))
         val t = System.nanoTime()
         val block = 44_100 * 5

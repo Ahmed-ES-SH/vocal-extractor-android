@@ -31,6 +31,7 @@ tasks.test {
     project.findProperty("modelPath")?.let { systemProperty("modelPath", it) }
     project.findProperty("testAudio")?.let { systemProperty("testAudio", it) }
     project.findProperty("bench")?.let { systemProperty("bench", it) }
+    project.findProperty("quickModelPath")?.let { systemProperty("quickModelPath", it) }
     maxHeapSize = "2g"
     testLogging {
         events("passed", "failed", "skipped")

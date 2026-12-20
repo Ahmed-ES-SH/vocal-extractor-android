@@ -70,6 +70,8 @@ fun MainScreen(vm: MainViewModel) {
     val urlValid by vm.urlValid.collectAsStateWithLifecycle()
     val fast by vm.fast.collectAsStateWithLifecycle()
     val model by vm.model.collectAsStateWithLifecycle()
+    val quickModel by vm.quickModel.collectAsStateWithLifecycle()
+    val useQuick by vm.useQuick.collectAsStateWithLifecycle()
     val job by vm.job.collectAsStateWithLifecycle()
     val speed by vm.speed.collectAsStateWithLifecycle()
     val engine by vm.engine.collectAsStateWithLifecycle()
@@ -110,6 +112,10 @@ fun MainScreen(vm: MainViewModel) {
                 Switch(checked = fast, onCheckedChange = vm::setFast, enabled = !running)
             }
 
+            if (model == ModelState.Ready) {
+                QuickModelRow(quickModel, useQuick, enabled = !running, onToggle = vm::setUseQuick, onDownload = vm::downloadQuickModel)
+            }
+
             Button(
                 onClick = vm::start,
                 enabled = !running && !testing && urlValid && model == ModelState.Ready,
@@ -140,7 +146,9 @@ fun MainScreen(vm: MainViewModel) {
                 JobState.Idle -> Unit
             }
 
-            if (model == ModelState.Ready) SpeedCard(speed, engine, enabled = !running, onRun = vm::runSpeedTest)
+            if (model == ModelState.Ready) {
+                SpeedCard(speed, engine, enabled = !running, onRun = vm::runSpeedTest)
+            }
             if (!batteryExempt) BatteryCard()
             ShareLogButton(vm)
 
@@ -302,6 +310,11 @@ private fun SpeedCard(state: SpeedTestState, engine: Pair<InferenceConfig, Float
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                // The quick model needs about 30% of the compute (225 vs 759 GFLOP per chunk).
+                Text(
+                    stringResource(R.string.speed_quick_estimate, (68 * seconds * QUICK_RATIO / 60).roundToInt().coerceAtLeast(1)),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             } else {
                 Text(stringResource(R.string.speed_untested, engineName(config)), style = MaterialTheme.typography.bodyMedium)
             }
@@ -369,4 +382,49 @@ private fun ShareLogButton(vm: MainViewModel) {
             context.startActivity(Intent.createChooser(send, title))
         }
     }) { Text(stringResource(R.string.share_log)) }
+}
+
+/** Compute of the quick model relative to Kim Vocal 2 (225 / 759 GFLOP per chunk). */
+private const val QUICK_RATIO = 0.3f
+
+@Composable
+private fun QuickModelRow(
+    state: ModelState,
+    useQuick: Boolean,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onDownload: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.quick_model), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.quick_model_desc), style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = useQuick && state == ModelState.Ready,
+                onCheckedChange = onToggle,
+                enabled = enabled && state == ModelState.Ready,
+            )
+        }
+        when (state) {
+            ModelState.Ready -> Unit
+            is ModelState.Installing -> {
+                Text(stringResource(R.string.model_downloading, state.percent), style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
+            }
+            else -> {
+                if (state is ModelState.Failed) {
+                    Text(
+                        if (state.badFile) stringResource(R.string.model_error_bad_file)
+                        else stringResource(R.string.model_error_download, state.message),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                OutlinedButton(onClick = onDownload, enabled = enabled) { Text(stringResource(R.string.quick_model_download)) }
+            }
+        }
+    }
 }

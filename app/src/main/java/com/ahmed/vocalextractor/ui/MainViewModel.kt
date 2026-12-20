@@ -12,6 +12,7 @@ import com.ahmed.vocalextractor.core.separation.BenchmarkResult
 import com.ahmed.vocalextractor.core.separation.InferenceBackend
 import com.ahmed.vocalextractor.core.separation.InferenceBenchmark
 import com.ahmed.vocalextractor.core.separation.InferenceConfig
+import com.ahmed.vocalextractor.core.separation.MdxModelSpec
 import com.ahmed.vocalextractor.core.youtube.YoutubeUrls
 import com.ahmed.vocalextractor.model.ModelManager
 import com.ahmed.vocalextractor.settings.AppSettings
@@ -76,9 +77,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _fast = MutableStateFlow(false)
     val fast: StateFlow<Boolean> = _fast.asStateFlow()
 
-    private val _model = MutableStateFlow(if (models.isReady()) ModelState.Ready else ModelState.Missing)
+    /** Kim Vocal 2, the default model (required). */
+    private val _model = MutableStateFlow(stateOf(MdxModelSpec.KIM_VOCAL_2))
     val model: StateFlow<ModelState> = _model.asStateFlow()
+
+    /** The optional quick model (UVR-MDX-NET 3). */
+    private val _quickModel = MutableStateFlow(stateOf(MdxModelSpec.UVR_MDXNET_3))
+    val quickModel: StateFlow<ModelState> = _quickModel.asStateFlow()
     private var modelJob: Job? = null
+
+    /** Use the quick model for the next song. Off by default; chosen per song. */
+    private val _useQuick = MutableStateFlow(false)
+    val useQuick: StateFlow<Boolean> = _useQuick.asStateFlow()
+
+    private fun stateOf(spec: MdxModelSpec): ModelState =
+        if (models.isReady(spec)) ModelState.Ready else ModelState.Missing
+
+    private fun flowFor(spec: MdxModelSpec) =
+        if (spec == MdxModelSpec.UVR_MDXNET_3) _quickModel else _model
 
     private val _speed = MutableStateFlow<SpeedTestState>(SpeedTestState.Idle)
     val speed: StateFlow<SpeedTestState> = _speed.asStateFlow()
@@ -138,6 +154,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setUrl(value: String) = _url.update { value }
     fun setFast(value: Boolean) = _fast.update { value }
+    fun setUseQuick(value: Boolean) = _useQuick.update { value && _quickModel.value == ModelState.Ready }
 
     /** A link shared from the YouTube app (the text may carry more than the link). */
     fun onSharedText(text: String) {
@@ -148,9 +165,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun start() {
         val canonical = YoutubeUrls.canonicalWatchUrl(_url.value) ?: return
         if (_model.value != ModelState.Ready || _speed.value is SpeedTestState.Running) return
+        val spec = if (_useQuick.value && _quickModel.value == ModelState.Ready) MdxModelSpec.UVR_MDXNET_3 else MdxModelSpec.KIM_VOCAL_2
         lastInfoId?.let { id -> dismissed.update { it + id } }
         lastPercent = 0
-        ExtractionWorker.start(getApplication(), canonical, _fast.value)
+        ExtractionWorker.start(getApplication(), canonical, _fast.value, spec)
     }
 
     fun cancel() = ExtractionWorker.cancel(getApplication())
@@ -178,29 +196,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun downloadModel() = installModel { c, p -> models.download(c, p) }
+    fun downloadModel() = downloadModel(MdxModelSpec.KIM_VOCAL_2)
 
-    fun importModel(uri: Uri) = installModel { c, p -> models.import(uri, c, p) }
+    fun downloadQuickModel() = downloadModel(MdxModelSpec.UVR_MDXNET_3)
 
-    private fun installModel(block: (Cancellation, (Long, Long) -> Unit) -> Unit) {
+    private fun downloadModel(spec: MdxModelSpec) {
+        val target = flowFor(spec)
+        installModel(target) { c, p ->
+            models.download(spec, c, p)
+            spec
+        }
+    }
+
+    /** Imports either model; the file's checksum says which one it is. */
+    fun importModel(uri: Uri) = installModel(_model) { c, p -> models.import(uri, c, p) }
+
+    private fun installModel(
+        target: MutableStateFlow<ModelState>,
+        block: (Cancellation, (Long, Long) -> Unit) -> MdxModelSpec,
+    ) {
         if (modelJob?.isActive == true) return
-        _model.value = ModelState.Installing(0)
+        target.value = ModelState.Installing(0)
         modelJob = viewModelScope.launch {
             try {
                 runInterruptible(Dispatchers.IO) {
                     block(Cancellation { !isActive }) { done, total ->
                         val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
-                        _model.value = ModelState.Installing(pct)
+                        target.value = ModelState.Installing(pct)
                     }
                 }
-                _model.value = ModelState.Ready
+                // An imported file may turn out to be the other model: show what is on disk now.
+                _model.value = stateOf(MdxModelSpec.KIM_VOCAL_2)
+                _quickModel.value = stateOf(MdxModelSpec.UVR_MDXNET_3)
             } catch (e: ModelManager.BadModelFileException) {
-                _model.value = ModelState.Failed("", badFile = true)
+                target.value = ModelState.Failed("", badFile = true)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                _model.value = ModelState.Missing
+                target.value = ModelState.Missing
                 throw e
             } catch (e: Exception) {
-                _model.value = ModelState.Failed(e.message ?: e.javaClass.simpleName, badFile = false)
+                target.value = ModelState.Failed(e.message ?: e.javaClass.simpleName, badFile = false)
             }
         }
     }
@@ -219,8 +253,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val results = runInterruptible(Dispatchers.Default) {
                     val done = ArrayList<BenchmarkResult>()
                     InferenceBenchmark.run(
-                        models.modelFile,
-                        models.spec,
+                        models.fileFor(MdxModelSpec.KIM_VOCAL_2),
+                        MdxModelSpec.KIM_VOCAL_2,
                         candidates,
                         cancellation = { !isActive },
                         onStart = { config ->

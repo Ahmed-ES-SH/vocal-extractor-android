@@ -1,12 +1,15 @@
 """Independent numpy re-implementation of audio-separator's MDX demix (overlap 0.25), used only
 to cross-check the Kotlin separator against UVR's algorithm.
 
-Usage: python3 tools/ref_demix.py models/Kim_Vocal_2.onnx song_44k_stereo.wav core/build/real-model/vocals_standard.f32
-(the .f32 file is written by RealModelTest). Needs: pip install numpy onnxruntime soundfile"""
+Usage: python3 tools/ref_demix.py MODEL.onnx song_44k_stereo.wav KOTLIN_VOCALS.f32 [n_fft dim_f]
+  Kim Vocal 2:   models/Kim_Vocal_2.onnx ... core/build/real-model/vocals_standard.f32        (n_fft 7680, dim_f 3072, default)
+  quick model:   models/UVR_MDXNET_3_9662.onnx ... core/build/real-model/vocals_quick_standard.f32 6144 2048
+(the .f32 files are written by RealModelTest). Needs: pip install numpy onnxruntime soundfile"""
 import sys, numpy as np, onnxruntime as ort, soundfile as sf
 
 model, wav, kout = sys.argv[1:4]
-n_fft, hop, dim_f, dim_t = 7680, 1024, 3072, 256
+n_fft, dim_f = (int(sys.argv[4]), int(sys.argv[5])) if len(sys.argv) > 5 else (7680, 3072)
+hop, dim_t = 1024, 256
 trim = n_fft // 2
 chunk = hop * (dim_t - 1)
 win = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(n_fft) / n_fft)  # torch periodic hann

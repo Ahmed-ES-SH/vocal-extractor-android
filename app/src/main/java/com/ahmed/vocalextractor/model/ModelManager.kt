@@ -13,24 +13,27 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
- * Keeps the separation model in the app's private storage.
+ * Keeps the separation models in the app's private storage.
  *
- * The 67 MB model is not in the APK or in git: it is downloaded once from the UVR model
- * repository on GitHub (or imported from a file the user already has) and checked against
- * its SHA-256, so a broken or wrong file is never used.
+ * Models are not in the APK or in git: each is downloaded once from the UVR model repository
+ * on GitHub (or imported from a file the user already has) and checked against its SHA-256,
+ * so a broken or wrong file is never used.
+ *
+ * - [MdxModelSpec.KIM_VOCAL_2] (67 MB): the default, best quality. Required.
+ * - [MdxModelSpec.UVR_MDXNET_3] (30 MB): the optional quick model.
  */
 class ModelManager(context: Context) {
-    val spec: MdxModelSpec = MdxModelSpec.KIM_VOCAL_2
     private val dir = File(context.filesDir, "models").apply { mkdirs() }
-    val modelFile = File(dir, spec.fileName)
     private val contentResolver = context.contentResolver
 
-    class BadModelFileException : IOException("Model file checksum does not match")
+    class BadModelFileException : IOException("Model file checksum does not match any known model")
 
-    fun isReady(): Boolean = modelFile.isFile && modelFile.length() == spec.sizeBytes
+    fun fileFor(spec: MdxModelSpec) = File(dir, spec.fileName)
 
-    /** Downloads the model. [progress] gets bytes done / total. Blocking: call off the main thread. */
-    fun download(cancellation: Cancellation, progress: (Long, Long) -> Unit) {
+    fun isReady(spec: MdxModelSpec): Boolean = fileFor(spec).let { it.isFile && it.length() == spec.sizeBytes }
+
+    /** Downloads [spec]. [progress] gets bytes done / total. Blocking: call off the main thread. */
+    fun download(spec: MdxModelSpec, cancellation: Cancellation, progress: (Long, Long) -> Unit) {
         val client = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -40,19 +43,29 @@ class ModelManager(context: Context) {
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val body = response.body ?: throw IOException("Empty response")
             val total = body.contentLength().takeIf { it > 0 } ?: spec.sizeBytes
-            body.byteStream().use { input -> install(input, total, cancellation, progress) }
+            val installed = body.byteStream().use { input -> install(input, total, cancellation, progress) }
+            if (installed != spec) throw BadModelFileException()
         }
     }
 
-    /** Copies a model file the user picked (for example from Downloads). */
-    fun import(uri: Uri, cancellation: Cancellation, progress: (Long, Long) -> Unit) {
+    /**
+     * Copies a model file the user picked (for example from Downloads). Works for either model:
+     * the checksum says which one it is. Returns the model that was installed.
+     */
+    fun import(uri: Uri, cancellation: Cancellation, progress: (Long, Long) -> Unit): MdxModelSpec {
         val input = contentResolver.openInputStream(uri) ?: throw IOException("Cannot open file")
-        input.use { install(it, spec.sizeBytes, cancellation, progress) }
+        return input.use { install(it, MdxModelSpec.ALL.maxOf { s -> s.sizeBytes }, cancellation, progress) }
     }
 
-    private fun install(input: InputStream, total: Long, cancellation: Cancellation, progress: (Long, Long) -> Unit) {
-        val tmp = File(dir, spec.fileName + ".part")
+    private fun install(
+        input: InputStream,
+        total: Long,
+        cancellation: Cancellation,
+        progress: (Long, Long) -> Unit,
+    ): MdxModelSpec {
+        val tmp = File(dir, "incoming.part")
         val digest = MessageDigest.getInstance("SHA-256")
+        val maxSize = MdxModelSpec.ALL.maxOf { it.sizeBytes }
         try {
             tmp.outputStream().buffered(1 shl 16).use { out ->
                 val buf = ByteArray(1 shl 16)
@@ -69,13 +82,15 @@ class ModelManager(context: Context) {
                         progress(done, total)
                         lastReport = done
                     }
-                    if (done > spec.sizeBytes) throw BadModelFileException()
+                    if (done > maxSize) throw BadModelFileException()
                 }
                 progress(done, total)
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (hash != spec.sha256) throw BadModelFileException()
-            if (!tmp.renameTo(modelFile)) throw IOException("Cannot save model file")
+            val spec = MdxModelSpec.ALL.firstOrNull { it.sha256 == hash } ?: throw BadModelFileException()
+            val target = fileFor(spec)
+            if (!tmp.renameTo(target)) throw IOException("Cannot save model file")
+            return spec
         } finally {
             tmp.delete()
         }

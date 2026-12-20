@@ -47,7 +47,7 @@ class VocalExtractionPipelineTest {
         val lastSep = events.last { it.stage == Stage.SEPARATING }
         assertEquals(lastSep.chunksTotal, lastSep.chunksDone)
         assertEquals(0L, lastSep.etaSeconds)
-        assertFalse("vocals staging must be deleted", File(work, "vocals.f32").exists())
+        assertTrue("vocals staging must be deleted", work.listFiles()!!.none { it.name.endsWith(".f32") })
     }
 
     @Test
@@ -105,7 +105,7 @@ class VocalExtractionPipelineTest {
             // expected
         }
         assertTrue("decoded audio is kept for the resume", File(work, "mix.f32").exists())
-        assertTrue(File(work, "separation.ckpt").exists())
+        assertTrue(File(work, "separation-Kim_Vocal_2-STANDARD.ckpt").exists())
         assertEquals(3, runs[0])
 
         // ...then run again on the same folder: decoding is skipped and separation continues.
@@ -152,5 +152,35 @@ class VocalExtractionPipelineTest {
         } catch (e: java.io.IOException) {
             assertTrue(e.message!!.contains("empty"))
         }
+    }
+
+    @Test
+    fun anotherModelOnTheSameSongReusesTheDecodedAudioButNotTheCheckpoint() {
+        val (l, r) = TestSignals.music(44_100 * 20)
+        val wav = tmp.newFile("in.wav")
+        WavDecoder.write(wav, l, r, 44_100)
+        val work = tmp.newFolder("work")
+        val kimRuns = IntArray(1)
+        var cancel = false
+        try {
+            VocalExtractionPipeline(WavDecoder(), spec, { CountingHalfModel(kimRuns) }, work)
+                .runFromFile(wav, "T", SeparationQuality.STANDARD, { cancel }) {
+                    if (it.stage == Stage.SEPARATING && it.chunksDone == 3) cancel = true
+                }
+            throw AssertionError("expected cancellation")
+        } catch (e: OperationCancelledException) {
+            // expected
+        }
+
+        val quick = MdxModelSpec.UVR_MDXNET_3
+        val quickRuns = IntArray(1)
+        val events = ArrayList<PipelineProgress>()
+        val result = VocalExtractionPipeline(WavDecoder(), quick, { CountingHalfModel(quickRuns) }, work)
+            .runFromFile(wav, "T", SeparationQuality.STANDARD, Cancellation.NONE) { events += it }
+        assertTrue("decoded audio is reused", events.none { it.stage == Stage.DECODING })
+        val total = com.ahmed.vocalextractor.core.separation.ChunkPlan
+            .create(SeparationQuality.STANDARD, quick.chunkSize, quick.trim).chunkCount(44_100L * 20)
+        assertEquals("the quick model starts from the first chunk", total, quickRuns[0])
+        assertTrue(result.mp3.length() > 100_000)
     }
 }

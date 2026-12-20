@@ -11,7 +11,7 @@ A personal Android app with one job: give it a YouTube link to a song (5 minutes
 | Topic | Decision |
 |---|---|
 | Where separation runs | On the phone; no server, no internet after the audio is downloaded |
-| Model | **Kim Vocal 2** (MDX-Net from the UVR model repository), 67 MB ONNX file |
+| Models | **Kim Vocal 2** (default, best quality, 67 MB) and an optional **quick model**, UVR-MDX-NET 3 (about 3x faster, slightly lower quality, 30 MB); both MDX-Net from the UVR model repository, picked per song |
 | Inference | ONNX Runtime; engine picked per phone by a one-time speed test (CPU, XNNPACK or NNAPI/NPU) |
 | YouTube | NewPipeExtractor (no API key, no account) |
 | Length limit | Checked from the video metadata **before** downloading (over 300 s is refused with a clear message), and again after decoding |
@@ -71,12 +71,13 @@ Or copy the APK to the phone, open it and allow installs from unknown sources. M
 
 ### First run
 1. **Model file**: tap *Download model* (from the UVR repository on GitHub) or *Import from file*. The app checks the SHA-256 `ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b` and refuses any other file.
+   Optional: tap *Download quick model (30 MB)* under the *Quick model* switch (SHA-256 `e02220e80d8253f4c2209f8924298b2b686bbdf2868b788ff5500fb9bd94aadc`). *Import from file* accepts either model; the checksum says which one it is.
 2. **Speed test**: tap *Run speed test* once (1 to 3 minutes, keep the app open). It runs one real chunk on each engine, checks each result against the plain CPU result, and keeps the fastest correct one.
 3. **Background**: tap *Allow* on the battery card so Android does not pause long jobs, and so a paused job can restart on its own.
 
 ### Use
 - Paste a link, or use **Share** in the YouTube app and pick Vocal Extractor.
-- *Fast mode* is optional (see below).
+- *Quick model* and *Fast mode* are optional switches for the next song (see below). Kim Vocal 2 in standard mode is the default.
 - Keeping the app on screen is fastest; the screen stays on while a job runs. You can also leave the app: the notification shows progress and has a Stop button.
 
 ---
@@ -87,8 +88,10 @@ The model needs about **760 billion floating-point operations per chunk**. A 5-m
 
 | Where | Time per chunk | 5-minute song (standard) |
 |---|---|---|
-| Test machine (4 Xeon cores, CPU) | 2.1 s | about 2.5 min |
+| Test machine (4 Xeon cores, CPU), Kim Vocal 2 | 2.0 s | about 2.3 min |
+| Test machine (4 Xeon cores, CPU), quick model | 1.0 s | about 1.1 min |
 | Phone (Dimensity 7400), CPU, estimate | 8 to 15 s | about 9 to 17 min |
+| Phone (Dimensity 7400), CPU, quick model, estimate | 3 to 5 s | about 3 to 6 min |
 | Phone with a working NPU (NNAPI), estimate | unknown until the speed test runs | could be several times faster |
 
 The speed card in the app shows the real figure for your phone after the speed test. Things that make it slower:
@@ -100,6 +103,12 @@ The speed card in the app shows the real figure for your phone after the speed t
 - **CPU** (ONNX Runtime's own kernels): always works; the speed test also tries "all cores" against "big cores only".
 - **XNNPACK**: another set of CPU kernels, sometimes faster on ARM.
 - **NNAPI (half precision)**: hands the parts of the model the phone supports to its NPU/GPU (MediaTek APU). Driver quality varies by phone, so the speed test checks the output against the CPU result and only uses NNAPI if it matches. If the NNAPI driver crashes the app during the test, the app remembers this and never tries NNAPI again.
+
+### Models
+- **Kim Vocal 2** (default): published vocal score 10.18 dB SDR, about 760 GFLOP per chunk.
+- **Quick model, UVR-MDX-NET 3** (`UVR_MDXNET_3_9662.onnx`): published vocal score 9.70 dB SDR, about 225 GFLOP per chunk (30% of Kim Vocal 2). In practice a bit more of the music can leak into the vocals. Its own STFT settings: n_fft 6144, 2048 frequency bins.
+
+Scores are the median vocal SDR published with the audio-separator project. A job's files are kept per model, so switching models for the same song reuses the downloaded and decoded audio but never mixes the two models' results.
 
 ### Modes
 - **Standard**: 25% overlap between chunks blended with a Hann window (UVR/audio-separator default). Smoothest joins.
@@ -136,10 +145,11 @@ tools/  fetch_model.sh (model for desktop tests), ref_demix.py (numpy reference 
 ## Tests
 
 ### Run on the desktop
-`./gradlew :core:test` — 36 tests, all passing:
+`./gradlew :core:test` — 39 tests, all passing:
 - **FFT** matches the DFT definition for all sizes; round trip error below 1e-11.
 - **STFT/iSTFT** reconstruct above 65 dB; channel layout matches the model; lowest 3 bins zeroed like UVR.
-- **Chunking and overlap**: an identity model returns the song unchanged for many lengths in both modes, with exactly the right length and number of model runs (68 / 53 for 5 minutes).
+- **Chunking and overlap**: an identity model returns the song unchanged for many lengths in both modes and with both models' settings, with exactly the right length and number of model runs (68 / 53 for 5 minutes).
+- **Two models on one song**: the second model reuses the decoded audio but starts its own separation from the first chunk.
 - **Resume**: resuming from *every* checkpoint gives output identical to an uninterrupted run; a job stopped mid-separation and run again skips decoding, re-runs only the interrupted chunk and produces a byte-identical MP3; a job stopped during MP3 encoding does no model runs when resumed; damaged or mismatched checkpoints are ignored.
 - **Cancel** stops a running model within a fraction of a second.
 - **Normalisation**, **resampler** (48 → 44.1 kHz), **MP3** (valid 192 kbps frames; decoded with ffmpeg ≈ 30 dB, normal for MP3), **5-minute policy**, **pipeline** progress order, **YouTube links** (14 valid shapes, 10 invalid), **audio stream choice**.
@@ -148,10 +158,12 @@ tools/  fetch_model.sh (model for desktop tests), ref_demix.py (numpy reference 
 ```bash
 tools/fetch_model.sh models
 ./gradlew :core:test --tests '*RealModelTest*' \
-  -PmodelPath=$PWD/models/Kim_Vocal_2.onnx -PtestAudio=/path/song_44k_stereo.wav
+  -PmodelPath=$PWD/models/Kim_Vocal_2.onnx -PquickModelPath=$PWD/models/UVR_MDXNET_3_9662.onnx \
+  -PtestAudio=/path/song_44k_stereo.wav
 python3 tools/ref_demix.py models/Kim_Vocal_2.onnx /path/song_44k_stereo.wav core/build/real-model/vocals_standard.f32
+python3 tools/ref_demix.py models/UVR_MDXNET_3_9662.onnx /path/song_44k_stereo.wav core/build/real-model/vocals_quick_standard.f32 6144 2048
 ```
-On 30 seconds of "Let's Go Fishin'" (Karissa Hobbs, CC BY 3.0) the Kotlin output **matches** an independent numpy implementation of UVR/audio-separator's algorithm to 135 dB (float rounding only). The test also runs the speed test (on the desktop, XNNPACK and NNAPI are correctly reported as unavailable) and writes `core/build/real-model/job/vocals.mp3`.
+On 30 seconds of "Let's Go Fishin'" (Karissa Hobbs, CC BY 3.0) the Kotlin output **matches** an independent numpy implementation of UVR/audio-separator's algorithm to 135 dB for Kim Vocal 2 and 132 dB for the quick model (float rounding only). The test also runs the speed test (on the desktop, XNNPACK and NNAPI are correctly reported as unavailable) and writes `core/build/real-model/job/vocals.mp3`.
 
 ### Not tested here (needs the phone or Android Studio)
 The development environment cannot reach Google Maven or YouTube, so:
@@ -163,7 +175,7 @@ The development environment cannot reach Google Maven or YouTube, so:
 ## Notes
 
 - **YouTube changes often.** If fetching videos suddenly stops working, update NewPipeExtractor (`newpipeExtractor` in `gradle/libs.versions.toml`).
-- **Licences**: NewPipeExtractor is GPL-3.0, so if you distribute the app it must be open source under the same licence. jump3r is LGPL, ONNX Runtime is MIT. Kim Vocal 2 comes from the public UVR model repository (KimberleyJensen).
+- **Licences**: NewPipeExtractor is GPL-3.0, so if you distribute the app it must be open source under the same licence. jump3r is LGPL, ONNX Runtime is MIT. Kim Vocal 2 (KimberleyJensen) and UVR-MDX-NET 3 come from the public UVR model repository.
 - **Privacy**: no audio leaves the phone. The only connections are YouTube, and GitHub for the first model download.
 - **Temporary files** (`cache/jobs/<video id>`) are deleted after a job finishes, fails or is stopped by you. They are kept only when Android stops the job, so it can resume.
 - **Foreground service type**: "special use" on Android 14+ (no daily time limit). Google Play would require a justification for it; this app is not on Google Play.

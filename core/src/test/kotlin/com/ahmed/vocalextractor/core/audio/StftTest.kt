@@ -26,6 +26,21 @@ class StftTest {
     }
 
     @Test
+    fun quickModelStftAlsoReconstructs() {
+        val q = MdxModelSpec.UVR_MDXNET_3
+        val stft = Stft(q.nFft, q.hop, q.dimF, q.dimT)
+        val (l, r) = TestSignals.music(stft.chunkSize)
+        val spectrum = FloatArray(stft.spectrumSize)
+        stft.analyze(l, r, 0, spectrum, zeroLowBins = 0)
+        val outL = FloatArray(stft.chunkSize)
+        val outR = FloatArray(stft.chunkSize)
+        stft.synthesize(spectrum, outL, outR, 0)
+        // 2048 of 3073 bins: up to ~14.7 kHz, above the test signal.
+        assertTrue(TestSignals.snrDb(l, outL) > 65)
+        assertTrue(TestSignals.snrDb(r, outR) > 65)
+    }
+
+    @Test
     fun spectrumLayoutPutsChannelsAndRealImagInModelOrder() {
         val stft = Stft(spec.nFft, spec.hop, spec.dimF, spec.dimT)
         val n = stft.chunkSize
