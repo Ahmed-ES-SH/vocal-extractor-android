@@ -1,6 +1,10 @@
 package com.ahmed.vocalextractor.ui
 
+import android.annotation.SuppressLint
 import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -34,18 +38,28 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ahmed.vocalextractor.core.separation.BenchmarkResult
+import com.ahmed.vocalextractor.core.separation.InferenceBackend
+import com.ahmed.vocalextractor.core.separation.InferenceConfig
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import com.ahmed.vocalextractor.R
 import com.ahmed.vocalextractor.work.ExtractionError
 import com.ahmed.vocalextractor.work.ExtractionWorker
@@ -57,7 +71,19 @@ fun MainScreen(vm: MainViewModel) {
     val fast by vm.fast.collectAsStateWithLifecycle()
     val model by vm.model.collectAsStateWithLifecycle()
     val job by vm.job.collectAsStateWithLifecycle()
-    val running = job is JobState.Running
+    val speed by vm.speed.collectAsStateWithLifecycle()
+    val engine by vm.engine.collectAsStateWithLifecycle()
+    val batteryExempt by vm.batteryExempt.collectAsStateWithLifecycle()
+    val running = job is JobState.Running || job is JobState.Paused
+    val testing = speed is SpeedTestState.Running
+
+    // A job runs fastest while the app is on screen: keep the screen on until it ends.
+    val view = LocalView.current
+    DisposableEffect(running, testing) {
+        view.keepScreenOn = running || testing
+        onDispose { view.keepScreenOn = false }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -86,12 +112,19 @@ fun MainScreen(vm: MainViewModel) {
 
             Button(
                 onClick = vm::start,
-                enabled = !running && urlValid && model == ModelState.Ready,
+                enabled = !running && !testing && urlValid && model == ModelState.Ready,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Text(stringResource(R.string.start)) }
 
             when (val j = job) {
                 is JobState.Running -> ProgressCard(j, onCancel = vm::cancel)
+                is JobState.Paused -> ResultCard(
+                    title = stringResource(R.string.paused_title, j.percent),
+                    body = stringResource(R.string.paused_body),
+                    isError = false,
+                    onDismiss = vm::cancel,
+                    dismissLabel = stringResource(R.string.cancel),
+                )
                 is JobState.Done -> ResultCard(
                     title = stringResource(R.string.done_title),
                     body = stringResource(R.string.done_body, j.fileName),
@@ -106,6 +139,10 @@ fun MainScreen(vm: MainViewModel) {
                 )
                 JobState.Idle -> Unit
             }
+
+            if (model == ModelState.Ready) SpeedCard(speed, engine, enabled = !running, onRun = vm::runSpeedTest)
+            if (!batteryExempt) BatteryCard()
+            ShareLogButton(vm)
 
             Text(
                 stringResource(R.string.notice_personal),
@@ -204,6 +241,14 @@ private fun ProgressCard(state: JobState.Running, onCancel: () -> Unit) {
             androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
             }
+            if (state.etaSeconds >= 0) {
+                val left = if (state.etaSeconds < 60) {
+                    stringResource(R.string.eta_less_than_minute)
+                } else {
+                    stringResource(R.string.eta_minutes, ((state.etaSeconds + 30) / 60).toInt())
+                }
+                Text(stringResource(R.string.eta, left), style = MaterialTheme.typography.bodyMedium)
+            }
             Text(stringResource(R.string.keep_open_hint), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
         }
@@ -211,7 +256,13 @@ private fun ProgressCard(state: JobState.Running, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun ResultCard(title: String, body: String, isError: Boolean, onDismiss: () -> Unit) {
+private fun ResultCard(
+    title: String,
+    body: String,
+    isError: Boolean,
+    onDismiss: () -> Unit,
+    dismissLabel: String = stringResource(R.string.dismiss),
+) {
     val colors = if (isError) {
         CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
     } else {
@@ -221,7 +272,101 @@ private fun ResultCard(title: String, body: String, isError: Boolean, onDismiss:
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(body)
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) }
+            TextButton(onClick = onDismiss) { Text(dismissLabel) }
         }
     }
+}
+
+@Composable
+private fun engineName(config: InferenceConfig): String = when (config.backend) {
+    InferenceBackend.CPU -> stringResource(R.string.engine_cpu, config.threads)
+    InferenceBackend.XNNPACK -> stringResource(R.string.engine_xnnpack, config.threads)
+    InferenceBackend.NNAPI_FP16 -> stringResource(R.string.engine_nnapi)
+}
+
+@Composable
+private fun SpeedCard(state: SpeedTestState, engine: Pair<InferenceConfig, Float>, enabled: Boolean, onRun: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.speed_title), style = MaterialTheme.typography.titleMedium)
+            val (config, seconds) = engine
+            if (seconds > 0) {
+                // 5-minute song: 68 chunks in standard mode, 53 in fast mode.
+                Text(
+                    stringResource(
+                        R.string.speed_tested,
+                        engineName(config),
+                        seconds,
+                        (68 * seconds / 60).roundToInt().coerceAtLeast(1),
+                        (53 * seconds / 60).roundToInt().coerceAtLeast(1),
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            } else {
+                Text(stringResource(R.string.speed_untested, engineName(config)), style = MaterialTheme.typography.bodyMedium)
+            }
+            val results: List<BenchmarkResult> = when (state) {
+                is SpeedTestState.Running -> state.results
+                is SpeedTestState.Done -> state.results
+                else -> emptyList()
+            }
+            for (r in results) {
+                val verdict = when {
+                    r.error != null || r.runMillis == null -> stringResource(R.string.speed_result_unavailable)
+                    !r.usable -> stringResource(R.string.speed_result_wrong)
+                    else -> stringResource(R.string.speed_result_ms, r.runMillis!! / 1000f)
+                }
+                Text(stringResource(R.string.speed_result_line, engineName(r.config), verdict), style = MaterialTheme.typography.bodySmall)
+            }
+            when (state) {
+                is SpeedTestState.Running -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.padding(end = 12.dp).width(20.dp).height(20.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.speed_running, engineName(state.testing)))
+                }
+                is SpeedTestState.Failed -> Text(
+                    stringResource(R.string.speed_failed, state.message),
+                    color = MaterialTheme.colorScheme.error,
+                )
+                else -> Unit
+            }
+            if (state !is SpeedTestState.Running) {
+                OutlinedButton(onClick = onRun, enabled = enabled) { Text(stringResource(R.string.speed_run)) }
+            }
+        }
+    }
+}
+
+@SuppressLint("BatteryLife") // Personal app, not on Google Play: asking directly is the point.
+@Composable
+private fun BatteryCard() {
+    val context = LocalContext.current
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.battery_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.battery_body), style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(Uri.parse("package:${context.packageName}"))
+                runCatching { context.startActivity(intent) }
+                    .onFailure { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            }) { Text(stringResource(R.string.battery_allow)) }
+        }
+    }
+}
+
+@Composable
+private fun ShareLogButton(vm: MainViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val title = stringResource(R.string.share_log_title)
+    TextButton(onClick = {
+        scope.launch {
+            val text = vm.diagnostics()
+            val send = Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, title)
+                .putExtra(Intent.EXTRA_TEXT, text.takeLast(90_000))
+            context.startActivity(Intent.createChooser(send, title))
+        }
+    }) { Text(stringResource(R.string.share_log)) }
 }

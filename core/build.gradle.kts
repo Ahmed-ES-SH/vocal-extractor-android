@@ -30,6 +30,7 @@ tasks.test {
     //   ./gradlew :core:test -PmodelPath=/path/to/Kim_Vocal_2.onnx
     project.findProperty("modelPath")?.let { systemProperty("modelPath", it) }
     project.findProperty("testAudio")?.let { systemProperty("testAudio", it) }
+    project.findProperty("bench")?.let { systemProperty("bench", it) }
     maxHeapSize = "2g"
     testLogging {
         events("passed", "failed", "skipped")

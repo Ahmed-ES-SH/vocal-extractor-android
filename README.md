@@ -1,164 +1,170 @@
-# Vocal Extractor — استخراج الصوت البشري من يوتيوب (Android / Kotlin)
+# Vocal Extractor (Android / Kotlin)
 
-تطبيق أندرويد شخصي بهدف واحد: تعطيه رابط أغنية على يوتيوب (5 دقائق كحد أقصى)، فيحذف الموسيقى **على الهاتف نفسه** ويحفظ صوت المغني فقط كملف **MP3** في `Music/VocalExtractor`.
+A personal Android app with one job: give it a YouTube link to a song (5 minutes at most), and it removes the music **on the phone** and saves only the singer's voice as an **MP3** in `Music/VocalExtractor`.
 
-> للاستخدام الشخصي فقط: تنزيل الصوت من يوتيوب يخالف شروط استخدام يوتيوب.
+> For personal use only: downloading audio from YouTube is against YouTube's terms of service.
 
 ---
 
-## أهم النقاط باختصار
+## Key points
 
-| الموضوع | القرار |
+| Topic | Decision |
 |---|---|
-| مكان الفصل | على الهاتف، بدون سيرفر وبدون إنترنت بعد تنزيل الصوت |
-| نموذج الفصل | **Kim Vocal 2** (MDX-Net من مستودع UVR)، ملف ONNX حجمه 67 ميجابايت |
-| تشغيل النموذج | ONNX Runtime على المعالج (4 خيوط = الأنوية الكبيرة الأربع في Dimensity 7400) |
-| قراءة يوتيوب | NewPipeExtractor (بدون مفتاح API وبدون حساب) |
-| حد المدة | يُفحص من بيانات الفيديو **قبل** التنزيل (أكثر من 300 ثانية = رفض برسالة واضحة)، ثم مرة ثانية بعد فك الصوت |
-| الناتج | MP3 ستيريو 192kbps، 44.1kHz، في `Music/VocalExtractor` |
-| العمل في الخلفية | WorkManager + خدمة أمامية مع إشعار تقدم وزر إيقاف، فيستمر العمل والشاشة مغلقة |
-| الذاكرة | الأغنية تُقسَّم لمقاطع 5.9 ثانية تُعالج واحدًا تلو الآخر، فاستهلاك الذاكرة ثابت مهما طالت الأغنية |
-| التثبيت | ملف APK مباشر (ليس Google Play)، موقّع بمفتاح debug |
+| Where separation runs | On the phone; no server, no internet after the audio is downloaded |
+| Model | **Kim Vocal 2** (MDX-Net from the UVR model repository), 67 MB ONNX file |
+| Inference | ONNX Runtime; engine picked per phone by a one-time speed test (CPU, XNNPACK or NNAPI/NPU) |
+| YouTube | NewPipeExtractor (no API key, no account) |
+| Length limit | Checked from the video metadata **before** downloading (over 300 s is refused with a clear message), and again after decoding |
+| Output | Stereo MP3, 192 kbps, 44.1 kHz, in `Music/VocalExtractor` |
+| Background work | WorkManager job in a foreground service with a progress notification and a Stop button |
+| Interruptions | Checkpoint after every chunk: if Android stops or kills the job, it resumes from the last finished chunk |
+| Memory | The song is processed in 5.9-second chunks, so memory use is constant whatever the song length |
+| Install | Plain APK (not Google Play), signed with the debug key |
 
 ---
 
-## كيف يعمل (خط المعالجة)
+## How it works
 
 ```
-رابط يوتيوب
-  → قراءة معلومات الفيديو (العنوان، المدة، مسارات الصوت)   NewPipeExtractor
-  → رفض إن كانت المدة > 5 دقائق أو بث مباشر أو مدة غير معروفة
-  → تنزيل مسار الصوت فقط (M4A مفضّل، ثم Opus)           OkHttp, Range requests
-  → فك الصوت إلى 44.1kHz ستيريو على القرص                 MediaCodec + Resampler
-  → لكل مقطع (261120 عيّنة):  STFT → النموذج → iSTFT      Kotlin FFT + ONNX Runtime
-  → دمج المقاطع المتداخلة بنافذة Hanning                   مثل UVR تمامًا
-  → ترميز MP3 أثناء الفصل                                 jump3r (LAME بلغة Java)
-  → الحفظ في Music/VocalExtractor                          MediaStore (بدون صلاحية تخزين)
+YouTube link
+  → read video details (title, length, audio streams)          NewPipeExtractor
+  → refuse if longer than 5 min, live, or of unknown length
+  → download the audio track only (M4A preferred, then Opus)   OkHttp, range requests
+  → decode to 44.1 kHz stereo floats on disk                   MediaCodec + resampler
+  → for each chunk (261,120 samples): STFT → model → iSTFT     Kotlin FFT + ONNX Runtime
+      the model runs on the main worker thread while a helper thread
+      prepares the next chunk and finishes the previous one
+  → overlap-add with a Hann window, exactly like UVR
+  → checkpoint (accumulators + vocals written so far)
+  → encode the MP3                                              jump3r (pure-Java LAME)
+  → save to Music/VocalExtractor                                MediaStore (no storage permission)
 ```
+
+Every step leaves a marker in the job folder (`cache/jobs/<video id>`), so a restarted job skips what is already done.
 
 ---
 
-## البناء والتثبيت
+## Build and install
 
-### المتطلبات
-- Android Studio حديث (Ladybug أو أحدث) أو JDK 17 + Android SDK 35.
-- إنترنت عند أول بناء لتنزيل المكتبات (Google Maven، Maven Central، JitPack).
+### Requirements
+- A recent Android Studio (Ladybug or newer), or JDK 17 + Android SDK 35.
+- Internet on the first build to fetch libraries (Google Maven, Maven Central, JitPack).
 
-### بناء ملف APK
-من Android Studio: افتح المجلد، انتظر Gradle Sync، ثم `Build > Generate App Bundles or APKs > Build APK(s)` مع اختيار **release**.
+### Build the APK
+In Android Studio: open the folder, wait for Gradle sync, then `Build > Generate App Bundles or APKs > Build APK(s)` with the **release** variant.
 
-أو من الطرفية:
+From a terminal:
 
 ```bash
 ./gradlew :app:assembleRelease
-# الملف الناتج:
+# output:
 # app/build/outputs/apk/release/app-release.apk
 ```
 
-استخدم نسخة **release** على الهاتف: نسخة debug أبطأ بعدة مرات في حسابات Kotlin وترميز MP3. نسخة release هنا موقّعة بمفتاح debug حتى يمكن تثبيتها مباشرة بدون إعداد keystore.
+**Use the release build on the phone.** The Run button in Android Studio installs the *debug* build, where the Kotlin audio code and the MP3 encoder run several times slower. The release build here is signed with the debug key, so it installs without setting up a keystore.
 
-### التثبيت على الهاتف
-- انسخ `app-release.apk` إلى الهاتف وافتحه، واسمح بالتثبيت من مصادر غير معروفة عند الطلب، أو:
+### Install on the phone
 ```bash
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
-- الحد الأدنى: Android 10 (API 29). البناء لمعمارية `arm64-v8a` فقط (كل الهواتف الحديثة).
+Or copy the APK to the phone, open it and allow installs from unknown sources. Minimum Android 10 (API 29); built for `arm64-v8a` only.
 
-### أول تشغيل: ملف النموذج
-ملف النموذج **ليس** داخل الـ APK ولا داخل git (67 ميجابايت). في أول تشغيل اختر أحد الأمرين:
-1. **تنزيل النموذج**: من مستودع UVR الرسمي على GitHub:
-   `https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/Kim_Vocal_2.onnx`
-2. **استيراد من ملف**: إن نزّلته مسبقًا على الهاتف.
+### First run
+1. **Model file**: tap *Download model* (from the UVR repository on GitHub) or *Import from file*. The app checks the SHA-256 `ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b` and refuses any other file.
+2. **Speed test**: tap *Run speed test* once (1 to 3 minutes, keep the app open). It runs one real chunk on each engine, checks each result against the plain CPU result, and keeps the fastest correct one.
+3. **Background**: tap *Allow* on the battery card so Android does not pause long jobs, and so a paused job can restart on its own.
 
-في الحالتين يتحقق التطبيق من بصمة SHA-256:
-`ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b`
-ولا يستخدم أي ملف لا يطابقها.
-
-### الاستخدام
-- الصق الرابط في الحقل، أو اضغط **مشاركة** في تطبيق يوتيوب واختر "استخراج الصوت".
-- "وضع سريع" اختياري (انظر المقارنة بالأسفل).
-- يظهر إشعار بالتقدم (المقطع X من Y) مع زر إيقاف، ويمكنك الخروج من التطبيق.
+### Use
+- Paste a link, or use **Share** in the YouTube app and pick Vocal Extractor.
+- *Fast mode* is optional (see below).
+- Keeping the app on screen is fastest; the screen stays on while a job runs. You can also leave the app: the notification shows progress and has a Stop button.
 
 ---
 
-## الجودة مقابل السرعة
+## Speed
 
-**الوقت المتوقع على Dimensity 7400 (تقدير، لم يُقَس على الهاتف):**
+The model needs about **760 billion floating-point operations per chunk**. A 5-minute song is 68 chunks in standard mode and 53 in fast mode.
 
-| الوضع | عدد تشغيلات النموذج لأغنية 5 دقائق | الوقت التقديري |
+| Where | Time per chunk | 5-minute song (standard) |
 |---|---|---|
-| عادي (STANDARD) | 68 | حوالي 5 إلى 8 دقائق |
-| سريع (FAST) | 53 | حوالي 4 إلى 6 دقائق |
+| Test machine (4 Xeon cores, CPU) | 2.1 s | about 2.5 min |
+| Phone (Dimensity 7400), CPU, estimate | 8 to 15 s | about 9 to 17 min |
+| Phone with a working NPU (NNAPI), estimate | unknown until the speed test runs | could be several times faster |
 
-يُضاف إلى ذلك أقل من دقيقة للتنزيل وفك الصوت. أغنية 3 دقائق تأخذ تقريبًا 60٪ من هذه الأوقات.
+The speed card in the app shows the real figure for your phone after the speed test. Things that make it slower:
+- **Debug build**: use the release APK.
+- **App in the background**: Android gives background apps fewer and slower cores, and some phone makers pause them. Keep the app on screen, and allow it to ignore battery optimisation.
+- **Heat**: long full-load runs make the phone lower its clock speed. The diagnostics log records the phone's heat state.
 
-مصدر التقدير: تشغيل واحد للنموذج يأخذ 2.1 ثانية (ONNX Runtime وحده) و2.8 ثانية (مع STFT وiSTFT في Kotlin) على 4 أنوية Xeon في بيئة الاختبار. أنوية Cortex-A78 الأربع في الهاتف أبطأ، فقدّرت 4 إلى 7 ثوانٍ للتشغيل الواحد. قد تبطئ الحرارة الهاتف في الأغاني الطويلة.
+### Engines
+- **CPU** (ONNX Runtime's own kernels): always works; the speed test also tries "all cores" against "big cores only".
+- **XNNPACK**: another set of CPU kernels, sometimes faster on ARM.
+- **NNAPI (half precision)**: hands the parts of the model the phone supports to its NPU/GPU (MediaTek APU). Driver quality varies by phone, so the speed test checks the output against the CPU result and only uses NNAPI if it matches. If the NNAPI driver crashes the app during the test, the app remembers this and never tries NNAPI again.
 
-- **عادي**: تداخل 25٪ بين المقاطع ودمج بنافذة Hanning (الإعداد الافتراضي في audio-separator/UVR). انتقالات أنعم بين المقاطع.
-- **سريع**: خطوة UVR الكلاسيكية (المقطع ناقص 7680 عيّنة) بدون تداخل إضافي. أسرع بحوالي الربع، وقد تظهر فروق بسيطة جدًا عند حدود المقاطع.
-- **لماذا Kim Vocal 2؟** من أفضل نماذج MDX-Net لفصل الصوت البشري، وحجمه معقول للهاتف. نماذج أقوى (Demucs v4، MDX23C، BS-RoFormer) أفضل قليلًا لكنها أبطأ بعدة مرات وأكبر في الذاكرة، فتصبح الأغنية الواحدة 20 دقيقة أو أكثر على الهاتف.
-- **لماذا المعالج وليس NNAPI/GPU؟** واجهة Java في ONNX Runtime لا تسمح بتثبيت أبعاد الإدخال الديناميكية، وNNAPI متوقف رسميًا منذ Android 15 وسلوكه يختلف بين الهواتف. المعالج مضمون ونتيجته مطابقة للمرجع.
-- **MP3 192kbps**: مناسب جدًا للصوت البشري. يمكن تغييره في `Mp3Encoder(bitrateKbps = …)`.
+### Modes
+- **Standard**: 25% overlap between chunks blended with a Hann window (UVR/audio-separator default). Smoothest joins.
+- **Fast**: UVR's classic step (chunk minus 7,680 samples) with no extra overlap. About 22% fewer model runs; very small differences can appear where chunks meet.
 
 ---
 
-## بنية المشروع
+## Diagnostics
+
+*Share diagnostics* sends the log of the last job as text: device, engine, speed-test results, time of every chunk (model and side work), the phone's heat state and whether the app was on screen (every 10 chunks), and the reason if Android stopped the job. Send it along when something is slow or stops.
+
+---
+
+## Project layout
 
 ```
-core/   كود Kotlin/JVM خالص (بدون أندرويد)، مُختبر على الكمبيوتر
-  audio/       FFT (مختلط الجذور لحجم 7680)، STFT/iSTFT، Resampler، مُرمّز MP3
-  separation/  MdxModelSpec، ChunkPlan (التقطيع والتداخل)، MdxVocalSeparator، OnnxSpectrumModel
-  pipeline/    DurationPolicy (حد 5 دقائق)، VocalExtractionPipeline، الإلغاء
-  youtube/     YoutubeUrls، اختيار مسار الصوت، التنزيل عبر NewPipeExtractor
-app/    تطبيق أندرويد (Jetpack Compose)
-  ui/          الشاشة الرئيسية بالعربية، ViewModel
-  work/        ExtractionWorker (خدمة أمامية)، الإشعارات، رسائل الأخطاء
-  audio/       MediaCodecDecoder (فك M4A/Opus)
-  model/       ModelManager (تنزيل/استيراد النموذج مع فحص SHA-256)
+core/   Pure Kotlin/JVM (no Android), tested on the desktop
+  audio/       mixed-radix FFT (size 7680), STFT/iSTFT, resampler, MP3 encoder, float staging files
+  separation/  model spec, chunk plan, pipelined separator, checkpoints, ONNX model runner, speed test
+  pipeline/    5-minute policy, resumable pipeline, cancellation, job log interface
+  youtube/     link parsing, audio stream choice, download via NewPipeExtractor
+app/    Android app (Jetpack Compose; English and Arabic UI)
+  ui/          main screen, view model
+  work/        ExtractionWorker (foreground service), notifications, errors, diagnostics log
+  audio/       MediaCodecDecoder (M4A/Opus)
+  model/       ModelManager (download/import with SHA-256 check)
+  settings/    engine choice from the speed test
   storage/     Mp3Saver (MediaStore → Music/VocalExtractor)
-tools/  fetch_model.sh (تنزيل النموذج للاختبارات)، ref_demix.py (تنفيذ مرجعي بـ numpy للمقارنة)
+tools/  fetch_model.sh (model for desktop tests), ref_demix.py (numpy reference of UVR's algorithm)
 ```
 
 ---
 
-## الاختبارات
+## Tests
 
-### ما تم اختباره فعلًا (على الكمبيوتر)
-تشغيل: `./gradlew :core:test` — **32 اختبارًا ناجحًا**:
-- **FFT**: مطابق لتعريف DFT لكل الأحجام، والذهاب والعودة بخطأ أقل من 1e-11.
-- **STFT/iSTFT**: إعادة البناء بدقة أعلى من 65dB، وترتيب القنوات مطابق لما يتوقعه النموذج، وتصفير أول 3 ترددات مثل UVR.
-- **التقطيع والتداخل**: نموذج "هوية" يعيد الأغنية كما هي لأطوال مختلفة (أقصر من مقطع، عند حدود الخطوة، عدة مقاطع) في الوضعين، بطول ناتج مطابق تمامًا، وعدد التشغيلات صحيح (68 و53 لأغنية 5 دقائق).
-- **التطبيع**: الأغاني العالية تُخفض إلى 0.9 قبل النموذج وتُعاد لمستواها بعده.
-- **Resampler**: ‏48kHz إلى 44.1kHz (حالة Opus) بطول صحيح وجودة أعلى من 50dB، والنتيجة لا تتغير بتغير حجم الدفعات.
-- **MP3**: إطارات MPEG-1 Layer III صحيحة بمعدل 192kbps، وفك الملف بـ ffmpeg يطابق الأصل (حوالي 30dB، وهو طبيعي لـ MP3).
-- **حد المدة**: 300 ثانية مقبولة و301 مرفوضة، والبث المباشر والمدة المجهولة مرفوضة، مع هامش ثانيتين بعد فك الصوت.
-- **خط المعالجة كاملًا** (WAV → فصل → MP3) مع تتابع التقدم، والرفض قبل الفصل للملف الطويل، والإلغاء بدون ترك ملفات.
-- **روابط يوتيوب**: ‏14 شكلًا صحيحًا (youtu.be، shorts، music، نص مشاركة…) و10 روابط خاطئة.
-- **اختيار مسار الصوت**: M4A أولًا، المسار الأصلي قبل المدبلج، وتجاهل ما لا يمكن تنزيله مباشرة.
+### Run on the desktop
+`./gradlew :core:test` — 36 tests, all passing:
+- **FFT** matches the DFT definition for all sizes; round trip error below 1e-11.
+- **STFT/iSTFT** reconstruct above 65 dB; channel layout matches the model; lowest 3 bins zeroed like UVR.
+- **Chunking and overlap**: an identity model returns the song unchanged for many lengths in both modes, with exactly the right length and number of model runs (68 / 53 for 5 minutes).
+- **Resume**: resuming from *every* checkpoint gives output identical to an uninterrupted run; a job stopped mid-separation and run again skips decoding, re-runs only the interrupted chunk and produces a byte-identical MP3; a job stopped during MP3 encoding does no model runs when resumed; damaged or mismatched checkpoints are ignored.
+- **Cancel** stops a running model within a fraction of a second.
+- **Normalisation**, **resampler** (48 → 44.1 kHz), **MP3** (valid 192 kbps frames; decoded with ffmpeg ≈ 30 dB, normal for MP3), **5-minute policy**, **pipeline** progress order, **YouTube links** (14 valid shapes, 10 invalid), **audio stream choice**.
 
-### النموذج الحقيقي على أغنية حقيقية
+### Real model on a real song
 ```bash
 tools/fetch_model.sh models
 ./gradlew :core:test --tests '*RealModelTest*' \
   -PmodelPath=$PWD/models/Kim_Vocal_2.onnx -PtestAudio=/path/song_44k_stereo.wav
 python3 tools/ref_demix.py models/Kim_Vocal_2.onnx /path/song_44k_stereo.wav core/build/real-model/vocals_standard.f32
 ```
-النتيجة على 30 ثانية من أغنية "Let's Go Fishin'" (Karissa Hobbs، رخصة CC BY 3.0): ناتج Kotlin **مطابق** للتنفيذ المرجعي لخوارزمية UVR/audio-separator بفارق 135dB (أي فرق دقة الأرقام فقط). الاختبار يكتب أيضًا `core/build/real-model/vocals.mp3` للاستماع.
+On 30 seconds of "Let's Go Fishin'" (Karissa Hobbs, CC BY 3.0) the Kotlin output **matches** an independent numpy implementation of UVR/audio-separator's algorithm to 135 dB (float rounding only). The test also runs the speed test (on the desktop, XNNPACK and NNAPI are correctly reported as unavailable) and writes `core/build/real-model/job/vocals.mp3`.
 
-### ما لم يُختبر هنا (يحتاج الهاتف أو Android Studio)
-بيئة التطوير التي كُتب فيها المشروع لا تصل إلى Google Maven ولا إلى يوتيوب، لذلك:
-- **بناء الـ APK نفسه** لم يُجرَّب. كود التطبيق فُحص بالترجمة مقابل مكتبات Android 15 وCompose (مع بدائل مؤقتة لمكتبات AndroidX)، لكن البناء الحقيقي يكون في Android Studio.
-- **جلب يوتيوب الحي** (المعلومات والتنزيل) لم يُجرَّب، فقط تحليل الروابط واختيار المسار.
-- **فك الصوت بـ MediaCodec، والحفظ في MediaStore، والإشعارات، وسرعة الهاتف الفعلية.**
-
-خطة تجربة مقترحة على الهاتف: أغنية قصيرة (دقيقة) أولًا، ثم فيديو أطول من 5 دقائق للتأكد من الرفض، ثم أغنية 5 دقائق لقياس الوقت الفعلي.
+### Not tested here (needs the phone or Android Studio)
+The development environment cannot reach Google Maven or YouTube, so:
+- The **APK build** itself was not run. The app code was compiled against Android 15 framework classes and Compose (with stand-ins for the AndroidX libraries).
+- **Live YouTube** fetching and downloading, **MediaCodec** decoding, **MediaStore** saving, notifications, **NNAPI/XNNPACK** on the phone, and real phone speed.
 
 ---
 
-## ملاحظات مهمة
+## Notes
 
-- **يوتيوب يتغير باستمرار**: إذا توقف جلب الفيديوهات فجأة، فالحل غالبًا تحديث NewPipeExtractor إلى أحدث إصدار في `gradle/libs.versions.toml` (`newpipeExtractor`).
-- **الرخص**: NewPipeExtractor برخصة GPL-3.0، فإذا نشرت التطبيق يجب أن يكون مفتوح المصدر بنفس الرخصة. jump3r برخصة LGPL، وONNX Runtime برخصة MIT. نموذج Kim Vocal 2 من مستودع UVR العام (KimberleyJensen).
-- **الخصوصية**: لا يرسل التطبيق أي صوت لأي سيرفر. الاتصال الوحيد هو يوتيوب، وGitHub عند تنزيل النموذج أول مرة.
-- **الملفات المؤقتة** (الصوت المنزّل والمفكوك) تُحذف بعد كل عملية، سواء نجحت أو فشلت أو أُوقفت.
-- **تفعيل minify**: معطّل افتراضيًا. إذا فعّلته فقواعد ProGuard اللازمة (Rhino وNewPipe وONNX Runtime) موجودة في `app/proguard-rules.pro`.
+- **YouTube changes often.** If fetching videos suddenly stops working, update NewPipeExtractor (`newpipeExtractor` in `gradle/libs.versions.toml`).
+- **Licences**: NewPipeExtractor is GPL-3.0, so if you distribute the app it must be open source under the same licence. jump3r is LGPL, ONNX Runtime is MIT. Kim Vocal 2 comes from the public UVR model repository (KimberleyJensen).
+- **Privacy**: no audio leaves the phone. The only connections are YouTube, and GitHub for the first model download.
+- **Temporary files** (`cache/jobs/<video id>`) are deleted after a job finishes, fails or is stopped by you. They are kept only when Android stops the job, so it can resume.
+- **Foreground service type**: "special use" on Android 14+ (no daily time limit). Google Play would require a justification for it; this app is not on Google Play.
+- **Minify** is off. If you turn it on, the needed ProGuard rules (Rhino, NewPipe, ONNX Runtime) are in `app/proguard-rules.pro`.

@@ -8,6 +8,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -22,7 +23,9 @@ import com.ahmed.vocalextractor.core.pipeline.VocalExtractionPipeline
 import com.ahmed.vocalextractor.core.separation.OnnxSpectrumModel
 import com.ahmed.vocalextractor.core.separation.SeparationQuality
 import com.ahmed.vocalextractor.core.youtube.YoutubeAudioFetcher
+import com.ahmed.vocalextractor.core.youtube.YoutubeUrls
 import com.ahmed.vocalextractor.model.ModelManager
+import com.ahmed.vocalextractor.settings.AppSettings
 import com.ahmed.vocalextractor.storage.Mp3Saver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -34,26 +37,43 @@ import kotlin.math.roundToInt
 /**
  * The whole job (read info → download → decode → separate → MP3 → save) as one WorkManager
  * job in a foreground service, so it keeps running with the screen off or the app closed.
+ *
+ * Its files live in a folder per video. If Android stops the job (or kills the app), WorkManager
+ * runs it again later and the pipeline continues from the last finished chunk.
  */
 class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
+    private val log = JobLogFile(applicationContext)
+
     override suspend fun doWork(): Result {
         val url = inputData.getString(KEY_URL) ?: return failure(ExtractionError.INVALID_URL, "")
+        val videoId = YoutubeUrls.extractVideoId(url) ?: return failure(ExtractionError.INVALID_URL, "")
         val quality = if (inputData.getBoolean(KEY_FAST, false)) SeparationQuality.FAST else SeparationQuality.STANDARD
         val models = ModelManager(applicationContext)
         if (!models.isReady()) return failure(ExtractionError.MODEL_MISSING, "")
+        val inference = AppSettings(applicationContext).inference
+
+        log.begin(runAttemptCount)
+        log.log("Video $videoId, quality $quality, engine ${inference.encode()}")
 
         try {
             setForeground(foregroundInfo(applicationContext.getString(R.string.stage_fetching_info), 0))
         } catch (e: IllegalStateException) {
-            // Android may refuse a foreground service if the app is already in the background;
-            // the job still runs, it is just more likely to be stopped by the system.
+            // Android refuses a foreground service when the app is in the background and not
+            // exempt from battery optimisation. The job still runs, but Android stops it after
+            // about 10 minutes; it then resumes from its checkpoint next time.
+            log.log("Foreground service refused: ${e.message}")
         }
 
-        val workDir = File(applicationContext.cacheDir, "job").apply { deleteRecursively(); mkdirs() }
+        File(applicationContext.cacheDir, "job").deleteRecursively() // folder of the first app version
+        val jobsRoot = File(applicationContext.cacheDir, "jobs")
+        // One job at a time: drop folders of older videos.
+        jobsRoot.listFiles()?.filter { it.name != videoId }?.forEach { it.deleteRecursively() }
+        val jobDir = File(jobsRoot, videoId)
         val cancellation = Cancellation { isStopped }
         var lastPercent = -1
         var lastStage: Stage? = null
+        var keepJobFiles = false
 
         return try {
             val result = runInterruptible(Dispatchers.Default) {
@@ -73,9 +93,9 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 val pipeline = VocalExtractionPipeline(
                     decoder = decoder,
                     spec = models.spec,
-                    // 4 threads = the four big cores of the Dimensity 7400.
-                    modelFactory = { OnnxSpectrumModel(models.modelFile, models.spec, threads = 4) },
-                    workDir = workDir,
+                    modelFactory = { OnnxSpectrumModel(models.modelFile, models.spec, inference) },
+                    jobDir = jobDir,
+                    log = log,
                 )
                 val fetcher = YoutubeAudioFetcher(client)
                 pipeline.runFromYoutube(fetcher, url, quality, cancellation) { p ->
@@ -94,6 +114,7 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
             } catch (e: Exception) {
                 throw StorageException(e)
             }
+            log.log("Saved as ${saved.displayName}")
             notifyResult(applicationContext.getString(R.string.notif_done, saved.displayName), true)
             Result.success(
                 workDataOf(
@@ -103,21 +124,35 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 ),
             )
         } catch (t: Throwable) {
-            val (error, detail) = ExtractionError.from(if (isStopped) OperationCancelledException() else t)
-            if (error != ExtractionError.CANCELLED) notifyResult(error.message(applicationContext, detail), false)
-            failure(error, detail)
+            if (isStopped) {
+                val byUser = stopReason == WorkInfo.STOP_REASON_CANCELLED_BY_APP
+                log.log(if (byUser) "Stopped by the user" else "Stopped by Android: ${stopReasonName(stopReason)}; will resume from the last checkpoint")
+                // Android's stop: keep the files so the next run continues from the checkpoint.
+                keepJobFiles = !byUser
+                failure(ExtractionError.CANCELLED, "")
+            } else {
+                log.log("Failed: ${t.javaClass.simpleName}: ${t.message}")
+                val (error, detail) = ExtractionError.from(t)
+                if (error != ExtractionError.CANCELLED) notifyResult(error.message(applicationContext, detail), false)
+                failure(error, detail)
+            }
         } finally {
-            workDir.deleteRecursively()
+            if (!keepJobFiles) jobDir.deleteRecursively()
+            // A progress update can land just after Android stopped the job; do not leave
+            // a frozen "in progress" notification behind.
+            if (isStopped) cancelProgressNotification()
         }
     }
 
     private fun report(p: PipelineProgress, percent: Int) {
+        if (isStopped) return
         setProgressAsync(
             workDataOf(
                 KEY_STAGE to p.stage.name,
                 KEY_PERCENT to percent,
                 KEY_CHUNKS_DONE to p.chunksDone,
                 KEY_CHUNKS_TOTAL to p.chunksTotal,
+                KEY_ETA to p.etaSeconds,
             ),
         )
         val text = stageText(applicationContext, p.stage.name, p.chunksDone, p.chunksTotal)
@@ -125,12 +160,18 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
             ?.notify(Notifications.PROGRESS_ID, Notifications.progress(applicationContext, text, percent, cancelIntent()))
     }
 
+    private fun cancelProgressNotification() {
+        applicationContext.getSystemService(NotificationManager::class.java)?.cancel(Notifications.PROGRESS_ID)
+    }
+
     private fun cancelIntent() = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
 
     private fun foregroundInfo(text: String, percent: Int): ForegroundInfo {
         val notification = Notifications.progress(applicationContext, text, percent, cancelIntent())
-        val type = if (Build.VERSION.SDK_INT >= 35) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+        // Android 14+: "special use" has no daily time limit (dataSync and mediaProcessing are
+        // capped at 6 hours a day on Android 15). Fine for an app that is not on Google Play.
+        val type = if (Build.VERSION.SDK_INT >= 34) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         }
@@ -160,6 +201,7 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
         const val KEY_PERCENT = "percent"
         const val KEY_CHUNKS_DONE = "chunksDone"
         const val KEY_CHUNKS_TOTAL = "chunksTotal"
+        const val KEY_ETA = "etaSeconds"
         const val KEY_FILE_NAME = "fileName"
         const val KEY_FILE_URI = "fileUri"
         const val KEY_TITLE = "title"
@@ -184,9 +226,26 @@ class ExtractionWorker(context: Context, params: WorkerParameters) : CoroutineWo
             Stage.DOWNLOADING.name -> context.getString(R.string.stage_downloading)
             Stage.DECODING.name -> context.getString(R.string.stage_decoding)
             Stage.SEPARATING.name -> context.getString(R.string.stage_separating, done, total)
+            Stage.ENCODING.name -> context.getString(R.string.stage_encoding)
             STAGE_SAVING -> context.getString(R.string.stage_saving)
             else -> context.getString(R.string.stage_queued)
         }
+
+        /** Names of WorkManager's stop reasons (the same numbers as Android's JobParameters). */
+        fun stopReasonName(reason: Int): String = when (reason) {
+            1 -> "cancelled"
+            2 -> "preempted by another job"
+            3 -> "time limit"
+            4 -> "device state (doze or battery saver)"
+            5 -> "battery low"
+            10 -> "background quota"
+            11 -> "background restriction"
+            12 -> "app standby"
+            13 -> "stopped from settings"
+            14 -> "system processing"
+            15 -> "estimated launch time changed"
+            16 -> "foreground service time limit"
+            else -> "code $reason"
+        }
     }
 }
-

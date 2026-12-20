@@ -36,7 +36,7 @@ class RealModelTest {
             OnnxSpectrumModel(File(modelPath!!), spec).use { model ->
                 StereoFloatReader(mix).use { reader ->
                     StereoFloatWriter(raw).use { out ->
-                        MdxVocalSeparator(spec, model, quality).separate(reader, writer.peak, out) { d, _ -> runs = d }
+                        MdxVocalSeparator(spec, model, quality).separate(reader, writer.peak, out, progress = { d, _, _ -> runs = d })
                     }
                 }
             }
@@ -57,10 +57,27 @@ class RealModelTest {
         }
 
         // Whole pipeline once more, ending in an MP3.
-        val result = VocalExtractionPipeline(WavDecoder(), spec, { OnnxSpectrumModel(File(modelPath!!), spec) }, outDir)
+        val jobDir = File(outDir, "job").apply { deleteRecursively() }
+        val result = VocalExtractionPipeline(WavDecoder(), spec, { OnnxSpectrumModel(File(modelPath!!), spec) }, jobDir)
             .runFromFile(File(audioPath!!), "test", SeparationQuality.STANDARD, Cancellation.NONE) {}
         println("REAL MODEL pipeline MP3: ${result.mp3.length()} bytes, %.1f s".format(result.durationSeconds))
         assertTrue(result.mp3.length() > 10_000)
         mix.delete()
+
+        // Speed test as the app runs it. The desktop build has no NNAPI or XNNPACK, so those
+        // must come back as clean "not usable" results rather than crash.
+        val results = InferenceBenchmark.run(
+            File(modelPath!!), spec,
+            listOf(
+                InferenceConfig(InferenceBackend.CPU, 4),
+                InferenceConfig(InferenceBackend.CPU, 2),
+                InferenceConfig(InferenceBackend.XNNPACK, 4),
+                InferenceConfig(InferenceBackend.NNAPI_FP16, 4),
+            ),
+        )
+        results.forEach { println("BENCHMARK $it") }
+        assertTrue(results[0].usable && results[1].usable)
+        assertTrue(results[1].agreementDb!! > 60)
+        assertEquals(InferenceBackend.CPU, InferenceBenchmark.best(results)!!.config.backend)
     }
 }

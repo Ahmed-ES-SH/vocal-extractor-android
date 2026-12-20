@@ -2,27 +2,37 @@ package com.ahmed.vocalextractor.ui
 
 import android.app.Application
 import android.net.Uri
+import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.ahmed.vocalextractor.core.pipeline.Cancellation
+import com.ahmed.vocalextractor.core.separation.BenchmarkResult
+import com.ahmed.vocalextractor.core.separation.InferenceBackend
+import com.ahmed.vocalextractor.core.separation.InferenceBenchmark
+import com.ahmed.vocalextractor.core.separation.InferenceConfig
 import com.ahmed.vocalextractor.core.youtube.YoutubeUrls
 import com.ahmed.vocalextractor.model.ModelManager
+import com.ahmed.vocalextractor.settings.AppSettings
 import com.ahmed.vocalextractor.work.ExtractionError
 import com.ahmed.vocalextractor.work.ExtractionWorker
+import com.ahmed.vocalextractor.work.JobLogFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import java.util.UUID
 
 sealed interface ModelState {
     data object Missing : ModelState
@@ -33,14 +43,32 @@ sealed interface ModelState {
 
 sealed interface JobState {
     data object Idle : JobState
-    data class Running(val stage: String?, val percent: Int, val chunksDone: Int, val chunksTotal: Int) : JobState
+    data class Running(
+        val stage: String?,
+        val percent: Int,
+        val chunksDone: Int,
+        val chunksTotal: Int,
+        val etaSeconds: Long,
+    ) : JobState
+
+    /** Android stopped the job; WorkManager will run it again and it continues from its checkpoint. */
+    data class Paused(val percent: Int) : JobState
     data class Done(val fileName: String, val fileUri: String) : JobState
     data class Failed(val error: ExtractionError, val detail: String) : JobState
 }
 
+sealed interface SpeedTestState {
+    data object Idle : SpeedTestState
+    data class Running(val testing: InferenceConfig, val results: List<BenchmarkResult>) : SpeedTestState
+    data class Done(val results: List<BenchmarkResult>, val chosen: InferenceConfig) : SpeedTestState
+    data class Failed(val message: String) : SpeedTestState
+}
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val models = ModelManager(app)
+    private val settings = AppSettings(app)
     private val workManager = WorkManager.getInstance(app)
+    private val logFile = JobLogFile(app)
 
     private val _url = MutableStateFlow("")
     val url: StateFlow<String> = _url.asStateFlow()
@@ -52,30 +80,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val model: StateFlow<ModelState> = _model.asStateFlow()
     private var modelJob: Job? = null
 
+    private val _speed = MutableStateFlow<SpeedTestState>(SpeedTestState.Idle)
+    val speed: StateFlow<SpeedTestState> = _speed.asStateFlow()
+    private var speedJob: Job? = null
+
+    /** Engine in use and its measured seconds per chunk (-1 = not measured). */
+    private val _engine = MutableStateFlow(settings.inference to settings.measuredSecondsPerChunk)
+    val engine: StateFlow<Pair<InferenceConfig, Float>> = _engine.asStateFlow()
+
+    private val _batteryExempt = MutableStateFlow(isBatteryExempt())
+    val batteryExempt: StateFlow<Boolean> = _batteryExempt.asStateFlow()
+
     /** Results the user already closed, so an old finished job does not come back. */
-    private val dismissed = MutableStateFlow<Set<java.util.UUID>>(emptySet())
+    private val dismissed = MutableStateFlow<Set<UUID>>(emptySet())
+    private var lastInfoId: UUID? = null
 
-    val job: StateFlow<JobState> = workManager.getWorkInfosForUniqueWorkFlow(ExtractionWorker.UNIQUE_NAME)
-        .map { infos -> infos.lastOrNull() }
-        .let { flow ->
-            kotlinx.coroutines.flow.combine(flow, dismissed) { info, gone ->
-                if (info == null || info.id in gone) JobState.Idle else toState(info)
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), JobState.Idle)
+    val job: StateFlow<JobState> = combine(
+        workManager.getWorkInfosForUniqueWorkFlow(ExtractionWorker.UNIQUE_NAME).map { it.lastOrNull() },
+        dismissed,
+    ) { info, gone ->
+        if (info == null || info.id in gone) JobState.Idle else toState(info)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), JobState.Idle)
 
-    private var lastInfoId: java.util.UUID? = null
+    val urlValid: StateFlow<Boolean> = _url.map { YoutubeUrls.extractVideoId(it) != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private var lastPercent = 0
 
     private fun toState(info: WorkInfo): JobState {
         lastInfoId = info.id
         return when (info.state) {
-            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> JobState.Running(null, 0, 0, 0)
-            WorkInfo.State.RUNNING -> JobState.Running(
-                info.progress.getString(ExtractionWorker.KEY_STAGE),
-                info.progress.getInt(ExtractionWorker.KEY_PERCENT, 0),
-                info.progress.getInt(ExtractionWorker.KEY_CHUNKS_DONE, 0),
-                info.progress.getInt(ExtractionWorker.KEY_CHUNKS_TOTAL, 0),
-            )
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED ->
+                if (info.runAttemptCount > 0) JobState.Paused(lastPercent) else JobState.Running(null, 0, 0, 0, -1)
+            WorkInfo.State.RUNNING -> {
+                val percent = info.progress.getInt(ExtractionWorker.KEY_PERCENT, 0)
+                if (percent > 0) lastPercent = percent
+                JobState.Running(
+                    info.progress.getString(ExtractionWorker.KEY_STAGE),
+                    percent,
+                    info.progress.getInt(ExtractionWorker.KEY_CHUNKS_DONE, 0),
+                    info.progress.getInt(ExtractionWorker.KEY_CHUNKS_TOTAL, 0),
+                    info.progress.getLong(ExtractionWorker.KEY_ETA, -1),
+                )
+            }
             WorkInfo.State.SUCCEEDED -> JobState.Done(
                 info.outputData.getString(ExtractionWorker.KEY_FILE_NAME).orEmpty(),
                 info.outputData.getString(ExtractionWorker.KEY_FILE_URI).orEmpty(),
@@ -98,13 +145,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _url.value = canonical ?: text.trim()
     }
 
-    val urlValid: StateFlow<Boolean> = _url.map { YoutubeUrls.extractVideoId(it) != null }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
     fun start() {
         val canonical = YoutubeUrls.canonicalWatchUrl(_url.value) ?: return
-        if (_model.value != ModelState.Ready) return
+        if (_model.value != ModelState.Ready || _speed.value is SpeedTestState.Running) return
         lastInfoId?.let { id -> dismissed.update { it + id } }
+        lastPercent = 0
         ExtractionWorker.start(getApplication(), canonical, _fast.value)
     }
 
@@ -112,6 +157,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissResult() {
         lastInfoId?.let { id -> dismissed.update { it + id } }
+    }
+
+    /** Called when the screen comes back, e.g. after the battery settings dialog. */
+    fun refresh() {
+        _batteryExempt.value = isBatteryExempt()
+    }
+
+    private fun isBatteryExempt(): Boolean {
+        val app = getApplication<Application>()
+        return app.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(app.packageName) == true
+    }
+
+    /** The diagnostics log of the last job, to share as text. */
+    suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
+        buildString {
+            append("Engine: ${settings.inference.encode()}\n")
+            settings.speedTestSummary.takeIf { it.isNotEmpty() }?.let { append("Speed test:\n$it\n") }
+            append(logFile.read())
+        }
     }
 
     fun downloadModel() = installModel { c, p -> models.download(c, p) }
@@ -137,6 +201,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 _model.value = ModelState.Failed(e.message ?: e.javaClass.simpleName, badFile = false)
+            }
+        }
+    }
+
+    /**
+     * Tries each engine on one real-sized chunk (about 1 to 3 minutes in total), keeps the
+     * fastest one whose output matches the plain CPU result, and uses it for later jobs.
+     */
+    fun runSpeedTest() {
+        if (speedJob?.isActive == true || _model.value != ModelState.Ready) return
+        if (job.value is JobState.Running || job.value is JobState.Paused) return
+        val candidates = settings.speedTestCandidates()
+        _speed.value = SpeedTestState.Running(candidates.first(), emptyList())
+        speedJob = viewModelScope.launch {
+            try {
+                val results = runInterruptible(Dispatchers.Default) {
+                    val done = ArrayList<BenchmarkResult>()
+                    InferenceBenchmark.run(
+                        models.modelFile,
+                        models.spec,
+                        candidates,
+                        cancellation = { !isActive },
+                        onStart = { config ->
+                            if (config.backend == InferenceBackend.NNAPI_FP16) settings.nnapiTestInProgress = true
+                            _speed.value = SpeedTestState.Running(config, done.toList())
+                        },
+                        onResult = { result ->
+                            if (result.config.backend == InferenceBackend.NNAPI_FP16) settings.nnapiTestInProgress = false
+                            done += result
+                            _speed.value = SpeedTestState.Running(result.config, done.toList())
+                        },
+                    )
+                }
+                val best = InferenceBenchmark.best(results)!!
+                settings.inference = best.config
+                settings.measuredSecondsPerChunk = best.runMillis!! / 1000f
+                settings.speedTestSummary = results.joinToString("\n") { r ->
+                    "${r.config.encode()}: " + when {
+                        r.error != null -> "not available (${r.error})"
+                        !r.usable -> "${r.runMillis} ms but wrong output (${"%.0f".format(r.agreementDb)} dB)"
+                        else -> "${r.runMillis} ms" + (r.agreementDb?.let { " (match ${"%.0f".format(it)} dB)" } ?: "")
+                    }
+                }
+                _engine.value = best.config to settings.measuredSecondsPerChunk
+                _speed.value = SpeedTestState.Done(results, best.config)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                settings.nnapiTestInProgress = false
+                _speed.value = SpeedTestState.Idle
+                throw e
+            } catch (e: Throwable) {
+                settings.nnapiTestInProgress = false
+                _speed.value = SpeedTestState.Failed(e.message ?: e.javaClass.simpleName)
             }
         }
     }

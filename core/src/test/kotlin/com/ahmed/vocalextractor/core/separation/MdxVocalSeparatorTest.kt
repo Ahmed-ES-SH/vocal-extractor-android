@@ -41,7 +41,7 @@ class MdxVocalSeparatorTest {
         val sink = CollectingSink()
         val progress = ArrayList<Pair<Int, Int>>()
         StereoFloatReader(file).use { reader ->
-            sep.separate(reader, peak, sink) { d, t -> progress += d to t }
+            sep.separate(reader, peak, sink, progress = { d, t, _ -> progress += d to t })
         }
         file.delete()
 
@@ -113,13 +113,104 @@ class MdxVocalSeparatorTest {
         val cancellation = Cancellation { cancelled }
         try {
             StereoFloatReader(file).use {
-                MdxVocalSeparator(spec, model, SeparationQuality.FAST).separate(it, peak, CollectingSink(), cancellation) { done, _ ->
+                MdxVocalSeparator(spec, model, SeparationQuality.FAST).separate(it, peak, CollectingSink(), cancellation, progress = { done, _, _ ->
                     if (done == 2) cancelled = true
-                }
+                })
             }
             throw AssertionError("expected cancellation")
         } catch (e: OperationCancelledException) {
             assertEquals(2, model.runs)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun resumingFromAnyCheckpointGivesTheSameOutput() {
+        for (quality in SeparationQuality.values()) {
+            val step = ChunkPlan.create(quality, spec.chunkSize, spec.trim).step
+            val frames = 4 * step + 1234
+            val (l, r) = TestSignals.music(frames)
+            val (file, peak) = stage(l, r)
+
+            // Uninterrupted run, keeping a copy of every checkpoint.
+            val full = CollectingSink()
+            val states = ArrayList<SeparationState>()
+            StereoFloatReader(file).use { reader ->
+                MdxVocalSeparator(spec, IdentityModel(), quality).separate(
+                    reader, peak, full,
+                    checkpoint = { s ->
+                        states += SeparationState(s.nextChunk, s.emittedFrames, s.accL.copyOf(), s.accR.copyOf(), s.weightSum.copyOf())
+                    },
+                )
+            }
+            val total = ChunkPlan.create(quality, spec.chunkSize, spec.trim).chunkCount(frames.toLong())
+            assertEquals(total, states.size)
+
+            for (state in states.dropLast(1)) {
+                val model = IdentityModel()
+                val rest = CollectingSink()
+                StereoFloatReader(file).use { reader ->
+                    MdxVocalSeparator(spec, model, quality).separate(reader, peak, rest, resume = state)
+                }
+                assertEquals("$quality resume at ${state.nextChunk}: model runs", total - state.nextChunk, model.runs)
+                assertEquals(frames.toLong(), state.emittedFrames + rest.frames)
+                val fl = full.left()
+                val rl = rest.left()
+                for (i in 0 until rest.frames) {
+                    assertEquals("$quality resume at ${state.nextChunk}, frame $i", fl[(state.emittedFrames + i).toInt()], rl[i], 0f)
+                }
+            }
+            file.delete()
+        }
+    }
+
+    @Test
+    fun checkpointFileRoundTripsAndRejectsOtherLayouts() {
+        val plan = ChunkPlan.create(SeparationQuality.STANDARD, spec.chunkSize, spec.trim)
+        val f = File.createTempFile("ckpt", ".bin")
+        val store = SeparationCheckpointFile(f)
+        val a = FloatArray(plan.chunkSize) { it * 0.5f }
+        val b = FloatArray(plan.chunkSize) { -it.toFloat() }
+        val c = FloatArray(plan.chunkSize) { 1f }
+        store.save(SeparationState(7, 123_456, a, b, c), plan, 9_999_999)
+        val back = store.load(plan, 9_999_999)!!
+        assertEquals(7, back.nextChunk)
+        assertEquals(123_456L, back.emittedFrames)
+        assertTrue(back.accL.contentEquals(a) && back.accR.contentEquals(b) && back.weightSum.contentEquals(c))
+        assertEquals(null, store.load(plan, 9_999_998))
+        assertEquals(null, store.load(ChunkPlan.create(SeparationQuality.FAST, spec.chunkSize, spec.trim), 9_999_999))
+        f.writeBytes(f.readBytes().copyOf(100)) // cut short, as after a crash during writing
+        assertEquals(null, store.load(plan, 9_999_999))
+        f.delete()
+    }
+
+    @Test
+    fun cancelStopsARunningModelQuickly() {
+        val (l, r) = TestSignals.music(spec.chunkSize * 2)
+        val (file, peak) = stage(l, r)
+        var cancelled = false
+        val slow = object : SpectrumModel {
+            @Volatile var aborted = false
+            override fun run(input: FloatArray, output: FloatArray) {
+                val until = System.currentTimeMillis() + 30_000
+                while (System.currentTimeMillis() < until) {
+                    if (aborted) throw ModelAbortedException()
+                    Thread.sleep(10)
+                }
+            }
+            override fun abort() { aborted = true }
+            override fun close() = Unit
+        }
+        Thread { Thread.sleep(300); cancelled = true }.start()
+        val t = System.currentTimeMillis()
+        try {
+            StereoFloatReader(file).use {
+                MdxVocalSeparator(spec, slow, SeparationQuality.FAST).separate(it, peak, CollectingSink(), { cancelled })
+            }
+            throw AssertionError("expected cancellation")
+        } catch (e: OperationCancelledException) {
+            assertTrue("took ${System.currentTimeMillis() - t} ms", System.currentTimeMillis() - t < 3_000)
         } finally {
             file.delete()
         }

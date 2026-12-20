@@ -1,63 +1,90 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">استخراج الصوت</string>
-    <string name="title">استخراج الصوت البشري من يوتيوب</string>
-    <string name="subtitle">ضع رابط أغنية (5 دقائق كحد أقصى)، وسيحذف التطبيق الموسيقى ويحفظ صوت المغني فقط بصيغة MP3.</string>
+    <string name="app_name">Vocal Extractor</string>
+    <string name="title">Extract vocals from YouTube</string>
+    <string name="subtitle">Paste a song link (5 minutes at most). The app removes the music on your phone and saves only the singer\'s voice as MP3.</string>
 
-    <string name="url_label">رابط يوتيوب</string>
+    <string name="url_label">YouTube link</string>
     <string name="url_hint">https://youtu.be/…</string>
-    <string name="paste">لصق</string>
-    <string name="clear">مسح</string>
-    <string name="url_invalid">هذا ليس رابط فيديو من يوتيوب</string>
+    <string name="paste">Paste</string>
+    <string name="clear">Clear</string>
+    <string name="url_invalid">This is not a YouTube video link</string>
 
-    <string name="fast_mode">وضع سريع</string>
-    <string name="fast_mode_desc">أسرع بحوالي الربع، مع جودة أقل قليلًا عند حدود المقاطع.</string>
+    <string name="fast_mode">Fast mode</string>
+    <string name="fast_mode_desc">About a quarter faster, with slightly lower quality where chunks meet.</string>
 
-    <string name="start">استخراج الصوت</string>
-    <string name="cancel">إيقاف</string>
-    <string name="dismiss">حسنًا</string>
+    <string name="start">Extract vocals</string>
+    <string name="cancel">Stop</string>
+    <string name="dismiss">OK</string>
 
-    <string name="model_title">ملف نموذج الفصل</string>
-    <string name="model_missing">يحتاج التطبيق مرة واحدة إلى ملف النموذج Kim_Vocal_2.onnx (حوالي 67 ميجابايت). بعد ذلك يعمل الفصل على الهاتف بدون إنترنت.</string>
-    <string name="model_ready">النموذج جاهز على الهاتف.</string>
-    <string name="model_download">تنزيل النموذج</string>
-    <string name="model_import">استيراد من ملف</string>
-    <string name="model_downloading">جارٍ تنزيل النموذج… %1$d٪</string>
-    <string name="model_checking">جارٍ التحقق من الملف…</string>
-    <string name="model_error_download">تعذر تنزيل النموذج: %1$s</string>
-    <string name="model_error_bad_file">الملف ليس Kim_Vocal_2.onnx الصحيح (البصمة لا تطابق).</string>
+    <string name="model_title">Separation model file</string>
+    <string name="model_missing">The app needs the model file Kim_Vocal_2.onnx (about 67 MB) once. After that, separation runs on the phone without internet.</string>
+    <string name="model_ready">The model is ready on the phone.</string>
+    <string name="model_download">Download model</string>
+    <string name="model_import">Import from file</string>
+    <string name="model_downloading">Downloading the model… %1$d%%</string>
+    <string name="model_checking">Checking the file…</string>
+    <string name="model_error_download">Could not download the model: %1$s</string>
+    <string name="model_error_bad_file">This is not the right Kim_Vocal_2.onnx file (checksum does not match).</string>
 
-    <string name="stage_queued">في الانتظار…</string>
-    <string name="stage_fetching_info">قراءة معلومات الفيديو…</string>
-    <string name="stage_downloading">تنزيل الصوت…</string>
-    <string name="stage_decoding">تجهيز الصوت…</string>
-    <string name="stage_separating">فصل الصوت البشري… المقطع %1$d من %2$d</string>
-    <string name="stage_saving">حفظ الملف…</string>
-    <string name="progress_percent">%1$d٪</string>
-    <string name="keep_open_hint">يمكنك الخروج من التطبيق، وسيستمر العمل مع إشعار يوضح التقدم.</string>
+    <string name="stage_queued">Waiting to start…</string>
+    <string name="stage_fetching_info">Reading video details…</string>
+    <string name="stage_downloading">Downloading audio…</string>
+    <string name="stage_decoding">Preparing audio…</string>
+    <string name="stage_separating">Separating vocals… chunk %1$d of %2$d</string>
+    <string name="stage_encoding">Writing the MP3…</string>
+    <string name="stage_saving">Saving the file…</string>
+    <string name="progress_percent">%1$d%%</string>
+    <string name="eta">About %1$s left</string>
+    <string name="eta_minutes">%1$d min</string>
+    <string name="eta_less_than_minute">less than a minute</string>
+    <string name="keep_open_hint">Keeping this screen open is fastest: the screen stays on while the job runs. You can also leave the app; the job continues with a notification.</string>
+    <string name="paused_title">Paused by Android (%1$d%%)</string>
+    <string name="paused_body">Android stopped the job for a moment. It continues from where it stopped as soon as Android allows it, usually within a minute. Opening the app helps.</string>
 
-    <string name="done_title">تم الحفظ</string>
-    <string name="done_body">حُفظ الملف «%1$s» في مجلد Music/VocalExtractor على الهاتف.</string>
+    <string name="done_title">Saved</string>
+    <string name="done_body">Saved “%1$s” in the Music/VocalExtractor folder on your phone.</string>
 
-    <string name="error_title">لم يكتمل الاستخراج</string>
-    <string name="error_too_long">الفيديو مدته %1$s، والحد الأقصى 5 دقائق. اختر أغنية أقصر.</string>
-    <string name="error_live">هذا بث مباشر، والتطبيق يعمل مع الفيديوهات العادية فقط.</string>
-    <string name="error_unknown_length">لم أستطع معرفة مدة الفيديو، لذلك لم أبدأ التنزيل.</string>
-    <string name="error_invalid_url">هذا ليس رابط فيديو من يوتيوب.</string>
-    <string name="error_unavailable">الفيديو غير متاح: %1$s</string>
-    <string name="error_no_audio">لم أجد مسار صوت يمكن تنزيله لهذا الفيديو.</string>
-    <string name="error_network">مشكلة في الاتصال أثناء التنزيل: %1$s</string>
-    <string name="error_decode">تعذرت قراءة ملف الصوت: %1$s</string>
-    <string name="error_model_missing">ملف النموذج غير موجود. نزّله أو استورده أولًا.</string>
-    <string name="error_storage">تعذر حفظ الملف في مجلد الموسيقى: %1$s</string>
-    <string name="error_out_of_memory">نفدت ذاكرة الهاتف أثناء الفصل. أغلق التطبيقات الأخرى وحاول مرة أخرى.</string>
-    <string name="error_cancelled">أوقفت العملية.</string>
-    <string name="error_other">حدث خطأ: %1$s</string>
+    <string name="error_title">Extraction did not finish</string>
+    <string name="error_too_long">The video is %1$s long and the limit is 5 minutes. Choose a shorter song.</string>
+    <string name="error_live">This is a live stream; the app only works with regular videos.</string>
+    <string name="error_unknown_length">Could not tell how long the video is, so nothing was downloaded.</string>
+    <string name="error_invalid_url">This is not a YouTube video link.</string>
+    <string name="error_unavailable">The video is not available: %1$s</string>
+    <string name="error_no_audio">No downloadable audio track was found for this video.</string>
+    <string name="error_network">Connection problem while downloading: %1$s</string>
+    <string name="error_decode">Could not read the audio file: %1$s</string>
+    <string name="error_model_missing">The model file is missing. Download or import it first.</string>
+    <string name="error_storage">Could not save the file to Music: %1$s</string>
+    <string name="error_out_of_memory">The phone ran out of memory while separating. Close other apps and try again.</string>
+    <string name="error_cancelled">Stopped.</string>
+    <string name="error_other">Something went wrong: %1$s</string>
 
-    <string name="notif_channel">استخراج الصوت</string>
-    <string name="notif_title">استخراج الصوت البشري</string>
-    <string name="notif_done">تم حفظ %1$s</string>
-    <string name="notif_failed">لم يكتمل الاستخراج</string>
+    <string name="speed_title">Speed</string>
+    <string name="speed_untested">The app uses %1$s. Run the speed test once to find the fastest engine on this phone (takes 1 to 3 minutes; keep the app open).</string>
+    <string name="speed_tested">Engine: %1$s, %2$.1f s per chunk. A 5-minute song takes about %3$d min (fast mode about %4$d min).</string>
+    <string name="speed_run">Run speed test</string>
+    <string name="speed_running">Testing %1$s…</string>
+    <string name="speed_result_line">%1$s: %2$s</string>
+    <string name="speed_result_ms">%1$.1f s per chunk</string>
+    <string name="speed_result_unavailable">not available on this phone</string>
+    <string name="speed_result_wrong">wrong output, not used</string>
+    <string name="speed_failed">The speed test failed: %1$s</string>
+    <string name="engine_cpu">CPU, %1$d threads</string>
+    <string name="engine_xnnpack">XNNPACK, %1$d threads</string>
+    <string name="engine_nnapi">NPU/GPU (NNAPI)</string>
 
-    <string name="notice_personal">للاستخدام الشخصي فقط: تنزيل الصوت من يوتيوب يخالف شروط استخدام يوتيوب.</string>
+    <string name="battery_title">Let the job run in the background</string>
+    <string name="battery_body">Android battery optimisation can pause or slow long jobs when the app is not on screen. Allowing this app to ignore it keeps the job going and lets a paused job resume on its own.</string>
+    <string name="battery_allow">Allow</string>
+
+    <string name="share_log">Share diagnostics</string>
+    <string name="share_log_title">Vocal Extractor diagnostics</string>
+
+    <string name="notif_channel">Vocal extraction</string>
+    <string name="notif_title">Extracting vocals</string>
+    <string name="notif_done">Saved %1$s</string>
+    <string name="notif_failed">Extraction did not finish</string>
+
+    <string name="notice_personal">For personal use only: downloading audio from YouTube is against YouTube\'s terms of service.</string>
 </resources>

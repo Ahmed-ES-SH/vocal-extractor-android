@@ -16,18 +16,34 @@ fun interface StereoSink {
 }
 
 /**
- * Writes interleaved little-endian float32 stereo frames to a raw temp file.
+ * Writes interleaved little-endian float32 stereo frames to a raw file.
  * The whole song is staged on disk so separation can read any chunk without holding
  * 5 minutes of audio (~106 MB as floats) in the Java heap.
+ *
+ * With [resumeFrames] >= 0 an existing file is cut back to that many frames and extended,
+ * which is how a separation that Android stopped picks up where its last checkpoint was.
  */
-class StereoFloatWriter(file: File) : StereoSink, Closeable {
-    private val out = BufferedOutputStream(FileOutputStream(file), 1 shl 16)
+class StereoFloatWriter(file: File, resumeFrames: Long = -1) : StereoSink, Closeable {
+    private val fileOut: FileOutputStream
+    private val out: BufferedOutputStream
     private val buffer = ByteBuffer.allocate(8 * 4096).order(ByteOrder.LITTLE_ENDIAN)
 
     var frames: Long = 0
         private set
     var peak: Float = 0f
         private set
+
+    init {
+        if (resumeFrames >= 0) {
+            require(file.length() >= resumeFrames * 8) { "Cannot resume: file shorter than checkpoint" }
+            RandomAccessFile(file, "rw").use { it.setLength(resumeFrames * 8) }
+            fileOut = FileOutputStream(file, true)
+            frames = resumeFrames
+        } else {
+            fileOut = FileOutputStream(file)
+        }
+        out = BufferedOutputStream(fileOut, 1 shl 16)
+    }
 
     override fun write(left: FloatArray, right: FloatArray, offset: Int, count: Int) {
         var i = 0
@@ -48,6 +64,12 @@ class StereoFloatWriter(file: File) : StereoSink, Closeable {
         frames += count
     }
 
+    /** Pushes everything written so far to storage, so a checkpoint can rely on it. */
+    fun sync() {
+        out.flush()
+        fileOut.fd.sync()
+    }
+
     override fun close() = out.close()
 }
 
@@ -55,7 +77,7 @@ class StereoFloatWriter(file: File) : StereoSink, Closeable {
 class StereoFloatReader(file: File) : Closeable {
     private val raf = RandomAccessFile(file, "r")
     private val channel: FileChannel = raf.channel
-    private var buffer: ByteBuffer = ByteBuffer.allocateDirect(8 * 65536).order(ByteOrder.LITTLE_ENDIAN)
+    private val buffer: ByteBuffer = ByteBuffer.allocateDirect(8 * 65536).order(ByteOrder.LITTLE_ENDIAN)
 
     val frames: Long = raf.length() / 8
 
