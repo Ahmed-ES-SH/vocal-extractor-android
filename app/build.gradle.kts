@@ -23,9 +23,10 @@ android {
 
     buildTypes {
         release {
-            // Personal APK, not for Google Play: signed with the debug key so `assembleRelease`
-            // produces an installable file without a keystore. Use the release build on the phone:
-            // debug builds run the Kotlin DSP and MP3 encoder several times slower.
+            // Personal APK, not for Google Play: signed with the debug key of the machine that
+            // builds it, so `assembleRelease` gives an installable file without a keystore.
+            // Use the release build on the phone: debug builds run the Kotlin DSP and MP3
+            // encoder several times slower.
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

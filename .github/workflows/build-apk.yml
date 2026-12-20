@@ -1,0 +1,53 @@
+# Builds the release APK on GitHub and publishes it as a release, so the phone can download it.
+# Runs on every push to main, or by hand from the Actions tab ("Run workflow").
+# Latest APK: https://github.com/<owner>/<repo>/releases/latest/download/VocalExtractor.apk
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests and release APK
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon :core:test :app:assembleRelease 2>&1 | tee build.log
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          grep -E "^e: |error:|What went wrong|FAILED|Could not|Exception" -A2 build.log | head -60 | while IFS= read -r line; do
+            echo "::error::${line//%/%25}"
+          done
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk VocalExtractor.apk
+          tag="build-${{ github.run_number }}"
+          gh release create "$tag" VocalExtractor.apk \
+            --title "Vocal Extractor build ${{ github.run_number }}" \
+            --notes "Release APK built from ${GITHUB_SHA::7}. Each GitHub build is signed with a new key: uninstall the previous version before installing this one (the models are then downloaded again)." \
+            --latest
