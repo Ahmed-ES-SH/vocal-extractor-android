@@ -1,6 +1,6 @@
 # Vocal Extractor (Android / Kotlin)
 
-A personal Android app with one job: give it a YouTube link to a song (5 minutes at most), and it removes the music **on the phone** and saves only the singer's voice as an **MP3** in `Music/VocalExtractor`.
+A personal Android app with one job: give it a YouTube link to a song (10 minutes at most), and it removes the music **on the phone** and saves only the singer's voice as an **MP3** in `Music/VocalExtractor`.
 
 > For personal use only: downloading audio from YouTube is against YouTube's terms of service.
 
@@ -14,7 +14,7 @@ A personal Android app with one job: give it a YouTube link to a song (5 minutes
 | Models | **Kim Vocal 2** (default, best quality, 67 MB) and an optional **quick model**, UVR-MDX-NET 3 (about 3x faster, slightly lower quality, 30 MB); both MDX-Net from the UVR model repository, picked per song |
 | Inference | ONNX Runtime; engine picked per phone by a one-time speed test (CPU, XNNPACK or NNAPI/NPU) |
 | YouTube | NewPipeExtractor (no API key, no account) |
-| Length limit | Checked from the video metadata **before** downloading (over 300 s is refused with a clear message), and again after decoding |
+| Length limit | Checked from the video metadata **before** downloading (over 600 s is refused with a clear message), and again after decoding |
 | Output | Stereo MP3, 192 kbps, 44.1 kHz, in `Music/VocalExtractor` |
 | Background work | WorkManager job in a foreground service with a progress notification and a Stop button |
 | Interruptions | Checkpoint after every chunk: if Android stops or kills the job, it resumes from the last finished chunk |
@@ -28,7 +28,7 @@ A personal Android app with one job: give it a YouTube link to a song (5 minutes
 ```
 YouTube link
   → read video details (title, length, audio streams)          NewPipeExtractor
-  → refuse if longer than 5 min, live, or of unknown length
+  → refuse if longer than 10 min, live, or of unknown length
   → download the audio track only (M4A preferred, then Opus)   OkHttp, range requests
   → decode to 44.1 kHz stereo floats on disk                   MediaCodec + resampler
   → for each chunk (261,120 samples): STFT → model → iSTFT     Kotlin FFT + ONNX Runtime
@@ -84,7 +84,7 @@ Or copy the APK to the phone, open it and allow installs from unknown sources. M
 
 ## Speed
 
-The model needs about **760 billion floating-point operations per chunk**. A 5-minute song is 68 chunks in standard mode and 53 in fast mode.
+The model needs about **760 billion floating-point operations per chunk**. A 5-minute song is 68 chunks in standard mode and 53 in fast mode; a 10-minute song (the maximum) is 136 and 105, so it takes about twice as long.
 
 | Where | Time per chunk | 5-minute song (standard) |
 |---|---|---|
@@ -128,7 +128,7 @@ Scores are the median vocal SDR published with the audio-separator project. A jo
 core/   Pure Kotlin/JVM (no Android), tested on the desktop
   audio/       mixed-radix FFT (size 7680), STFT/iSTFT, resampler, MP3 encoder, float staging files
   separation/  model spec, chunk plan, pipelined separator, checkpoints, ONNX model runner, speed test
-  pipeline/    5-minute policy, resumable pipeline, cancellation, job log interface
+  pipeline/    10-minute policy, resumable pipeline, cancellation, job log interface
   youtube/     link parsing, audio stream choice, download via NewPipeExtractor
 app/    Android app (Jetpack Compose; English and Arabic UI)
   ui/          main screen, view model
@@ -152,7 +152,7 @@ tools/  fetch_model.sh (model for desktop tests), ref_demix.py (numpy reference 
 - **Two models on one song**: the second model reuses the decoded audio but starts its own separation from the first chunk.
 - **Resume**: resuming from *every* checkpoint gives output identical to an uninterrupted run; a job stopped mid-separation and run again skips decoding, re-runs only the interrupted chunk and produces a byte-identical MP3; a job stopped during MP3 encoding does no model runs when resumed; damaged or mismatched checkpoints are ignored.
 - **Cancel** stops a running model within a fraction of a second.
-- **Normalisation**, **resampler** (48 → 44.1 kHz), **MP3** (valid 192 kbps frames; decoded with ffmpeg ≈ 30 dB, normal for MP3), **5-minute policy**, **pipeline** progress order, **YouTube links** (14 valid shapes, 10 invalid), **audio stream choice**.
+- **Normalisation**, **resampler** (48 → 44.1 kHz), **MP3** (valid 192 kbps frames; decoded with ffmpeg ≈ 30 dB, normal for MP3), **10-minute policy**, **pipeline** progress order, **YouTube links** (14 valid shapes, 10 invalid), **audio stream choice**.
 
 ### Real model on a real song
 ```bash

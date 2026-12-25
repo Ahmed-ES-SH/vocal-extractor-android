@@ -18,7 +18,7 @@ fun interface StereoSink {
 /**
  * Writes interleaved little-endian float32 stereo frames to a raw file.
  * The whole song is staged on disk so separation can read any chunk without holding
- * 5 minutes of audio (~106 MB as floats) in the Java heap.
+ * 10 minutes of audio (~212 MB as floats) in the Java heap.
  *
  * With [resumeFrames] >= 0 an existing file is cut back to that many frames and extended,
  * which is how a separation that Android stopped picks up where its last checkpoint was.

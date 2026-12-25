@@ -33,7 +33,7 @@ class ChunkPlanTest {
     fun everySongPositionIsCoveredByAChunkWithWeight() {
         for (quality in SeparationQuality.values()) {
             val plan = ChunkPlan.create(quality, spec.chunkSize, spec.trim)
-            for (songFrames in longArrayOf(1, 1_000, 261_120, 5L * 60 * 44_100, 5L * 60 * 44_100 + 12_345)) {
+            for (songFrames in longArrayOf(1, 1_000, 261_120, 5L * 60 * 44_100, 5L * 60 * 44_100 + 12_345, 10L * 60 * 44_100)) {
                 val count = plan.chunkCount(songFrames)
                 for (s in sequenceOf(0L, songFrames / 3, songFrames / 2, songFrames - 1)) {
                     val p = s + plan.trim

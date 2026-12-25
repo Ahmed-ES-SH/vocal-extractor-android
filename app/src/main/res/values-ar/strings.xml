@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">استخراج الصوت</string>
     <string name="title">استخراج الصوت البشري من يوتيوب</string>
-    <string name="subtitle">ضع رابط أغنية (5 دقائق كحد أقصى)، وسيحذف التطبيق الموسيقى ويحفظ صوت المغني فقط بصيغة MP3.</string>
+    <string name="subtitle">ضع رابط أغنية (10 دقائق كحد أقصى)، وسيحذف التطبيق الموسيقى ويحفظ صوت المغني فقط بصيغة MP3.</string>
 
     <string name="url_label">رابط يوتيوب</string>
     <string name="url_hint">https://youtu.be/…</string>
@@ -50,7 +50,7 @@
     <string name="done_body">حُفظ الملف «%1$s» في مجلد Music/VocalExtractor على الهاتف.</string>
 
     <string name="error_title">لم يكتمل الاستخراج</string>
-    <string name="error_too_long">الفيديو مدته %1$s، والحد الأقصى 5 دقائق. اختر أغنية أقصر.</string>
+    <string name="error_too_long">الفيديو مدته %1$s، والحد الأقصى 10 دقائق. اختر أغنية أقصر.</string>
     <string name="error_live">هذا بث مباشر، والتطبيق يعمل مع الفيديوهات العادية فقط.</string>
     <string name="error_unknown_length">لم أستطع معرفة مدة الفيديو، لذلك لم أبدأ التنزيل.</string>
     <string name="error_invalid_url">هذا ليس رابط فيديو من يوتيوب.</string>

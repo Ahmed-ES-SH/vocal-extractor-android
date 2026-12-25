@@ -7,16 +7,18 @@ class DurationPolicyTest {
     private val policy = DurationPolicy()
 
     @Test
-    fun acceptsUpToFiveMinutes() {
+    fun acceptsUpToTenMinutes() {
         assertEquals(DurationCheck.Ok, policy.check(1, false))
         assertEquals(DurationCheck.Ok, policy.check(299, false))
         assertEquals(DurationCheck.Ok, policy.check(300, false))
+        assertEquals(DurationCheck.Ok, policy.check(599, false))
+        assertEquals(DurationCheck.Ok, policy.check(600, false))
     }
 
     @Test
     fun refusesLongerVideos() {
-        assertEquals(DurationCheck.TooLong(301, 300), policy.check(301, false))
-        assertEquals(DurationCheck.TooLong(3_600, 300), policy.check(3_600, false))
+        assertEquals(DurationCheck.TooLong(601, 600), policy.check(601, false))
+        assertEquals(DurationCheck.TooLong(3_600, 600), policy.check(3_600, false))
     }
 
     @Test
@@ -29,8 +31,8 @@ class DurationPolicyTest {
 
     @Test
     fun decodedLengthAllowsContainerPadding() {
-        assertEquals(DurationCheck.Ok, policy.checkDecoded(300L * 44_100, 44_100))
-        assertEquals(DurationCheck.Ok, policy.checkDecoded(301L * 44_100, 44_100))
-        assertEquals(DurationCheck.TooLong(303, 300), policy.checkDecoded(303L * 44_100, 44_100))
+        assertEquals(DurationCheck.Ok, policy.checkDecoded(600L * 44_100, 44_100))
+        assertEquals(DurationCheck.Ok, policy.checkDecoded(601L * 44_100, 44_100))
+        assertEquals(DurationCheck.TooLong(603, 600), policy.checkDecoded(603L * 44_100, 44_100))
     }
 }

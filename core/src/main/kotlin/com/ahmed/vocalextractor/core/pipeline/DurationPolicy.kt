@@ -8,7 +8,7 @@ sealed class DurationCheck {
     data object Unknown : DurationCheck()
 }
 
-/** The app only accepts songs up to [maxSeconds] long (5 minutes by default). */
+/** The app only accepts songs up to [maxSeconds] long (10 minutes by default). */
 class DurationPolicy(val maxSeconds: Long = MAX_SECONDS) {
 
     fun check(durationSeconds: Long, isLive: Boolean): DurationCheck = when {
@@ -32,7 +32,7 @@ class DurationPolicy(val maxSeconds: Long = MAX_SECONDS) {
     }
 
     companion object {
-        const val MAX_SECONDS = 5L * 60L
+        const val MAX_SECONDS = 10L * 60L
         const val DECODE_SLACK_SECONDS = 2.0
     }
 }

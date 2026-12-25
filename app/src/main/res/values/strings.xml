@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Vocal Extractor</string>
     <string name="title">Extract vocals from YouTube</string>
-    <string name="subtitle">Paste a song link (5 minutes at most). The app removes the music on your phone and saves only the singer\'s voice as MP3.</string>
+    <string name="subtitle">Paste a song link (10 minutes at most). The app removes the music on your phone and saves only the singer\'s voice as MP3.</string>
 
     <string name="url_label">YouTube link</string>
     <string name="url_hint">https://youtu.be/…</string>
@@ -50,7 +50,7 @@
     <string name="done_body">Saved “%1$s” in the Music/VocalExtractor folder on your phone.</string>
 
     <string name="error_title">Extraction did not finish</string>
-    <string name="error_too_long">The video is %1$s long and the limit is 5 minutes. Choose a shorter song.</string>
+    <string name="error_too_long">The video is %1$s long and the limit is 10 minutes. Choose a shorter song.</string>
     <string name="error_live">This is a live stream; the app only works with regular videos.</string>
     <string name="error_unknown_length">Could not tell how long the video is, so nothing was downloaded.</string>
     <string name="error_invalid_url">This is not a YouTube video link.</string>

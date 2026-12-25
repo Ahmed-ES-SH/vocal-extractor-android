@@ -52,7 +52,7 @@ class VocalExtractionPipelineTest {
 
     @Test
     fun decodedAudioLongerThanLimitIsRefusedBeforeSeparation() {
-        val seconds = 304
+        val seconds = 604
         val silence = FloatArray(44_100 * seconds)
         val wav = tmp.newFile("long.wav")
         WavDecoder.write(wav, silence, silence, 44_100)
@@ -63,7 +63,7 @@ class VocalExtractionPipelineTest {
             p.runFromFile(wav, "Long", SeparationQuality.FAST, Cancellation.NONE) {}
             throw AssertionError("expected rejection")
         } catch (e: DurationRejectedException) {
-            assertEquals(DurationCheck.TooLong(304, 300), e.check)
+            assertEquals(DurationCheck.TooLong(604, 600), e.check)
         }
         assertFalse(modelCreated)
         assertFalse(File(work, "mix.f32").exists())
